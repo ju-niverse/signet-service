@@ -1,0 +1,44 @@
+[build-system]
+requires = ["setuptools>=77"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "siignet"
+description = "Client for the signet service: sign in and check your setup"
+readme = "README.md"
+requires-python = ">=3.10"
+license = "MIT"
+license-files = ["LICENSE"]
+authors = [{ name = "Jun" }]
+dependencies = []
+dynamic = ["version"]
+
+[project.scripts]
+qah = "qah.cli:main"
+
+[tool.setuptools.dynamic]
+version = { attr = "qah.__version__" }
+
+[tool.setuptools.packages.find]
+where = ["src"]
+
+[tool.setuptools.package-data]
+qah = ["py.typed"]
+
+[tool.ruff]
+line-length = 120
+target-version = "py310"
+
+[tool.ruff.lint]
+select = ["E", "F", "I", "B", "UP", "S", "SIM", "RUF"]
+# S603, S310: every command is a fixed list, and every URL passes clean_address() first.
+ignore = ["S603", "S310"]
+
+[tool.ruff.lint.per-file-ignores]
+# Tests hold made-up tokens and use unittest's own assertions.
+"tests/*" = ["S", "B023"]
+
+[tool.mypy]
+python_version = "3.10"
+strict = true
+files = ["src"]
