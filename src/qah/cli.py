@@ -3,6 +3,8 @@
 Examples:
   qah login --service https://<address>
   qah doctor
+  qah start PROJ-123                          # the first card of the pipeline
+  qah next --done 1.rules                     # the card after it
   qah check <name> <story-folder>
   qah check --list <name> <story-folder>      # show what would be sent, send nothing
   qah render workbook sprint.xlsx --sprint "Sprint 1" --story <story-folder> --write
@@ -18,13 +20,16 @@ from __future__ import annotations
 
 import argparse
 import re
+import subprocess
 import sys
 from pathlib import Path
+from urllib.parse import quote, urlencode
 
-from qah import __version__, doctor, project, service, signin
+from qah import __version__, doctor, project, run, service, signin
 from qah.errors import QahError, printable, printable_lines
 
 INTERRUPTED = 130
+TOOLS = Path(__file__).parent / "tools"
 RENDERED_BY = {"workbook": "workbook-build", "signoff-rtm": "signoff-rtm", "velocity": "velocity"}
 CHECK_NAME_RE = re.compile(r"[a-z][a-z0-9_-]{0,63}")
 
@@ -53,7 +58,7 @@ def _doctor(_: argparse.Namespace) -> int:
 
 def _send(helper: str, args: argparse.Namespace, *, rendering: bool) -> int:
     root = Path.cwd()
-    chosen = project.collect(root, args.arguments, rendering=rendering)
+    chosen = project.collect(root, args.arguments, rendering=rendering, extra=tuple(args.also))
     if args.list:
         named = [f"{name}  (name only)" for name in chosen.present]
         print("\n".join([*chosen.files, *named]) or "No files would be sent.")
@@ -78,6 +83,40 @@ def _check(args: argparse.Namespace) -> int:
 
 def _render(args: argparse.Namespace) -> int:
     return _send(RENDERED_BY[args.kind], args, rendering=True)
+
+
+def _start(args: argparse.Namespace) -> int:
+    print(run.start(Path.cwd(), args.ticket, args.story))
+    return 0
+
+
+def _next(args: argparse.Namespace) -> int:
+    root = Path.cwd()
+    current = run.find(root, args.run_name)
+    print(run.proceed(root, current, done=args.done, story=args.story, advance=args.advance, step=args.step))
+    return 0
+
+
+def _template(args: argparse.Namespace) -> int:
+    """From the run's own playbook, so an artifact keeps one shape for the whole run."""
+    try:
+        version = run.find(Path.cwd(), args.run_name).playbook
+    except QahError:
+        if args.run_name:
+            raise
+        version = None
+    query = f"?{urlencode({'playbook': version})}" if version else ""
+    sys.stdout.write(printable_lines(service.call(f"/v1/template/{quote(args.name)}{query}")["text"]))
+    return 0
+
+
+def _tool_names() -> list[str]:
+    return sorted(p.stem.replace("_", "-") for p in TOOLS.glob("*.py") if not p.stem.startswith("_"))
+
+
+def _tool(args: argparse.Namespace) -> int:
+    script = TOOLS / f"{args.name.replace('-', '_')}.py"
+    return subprocess.run([sys.executable, str(script), *args.arguments], check=False).returncode
 
 
 def _users(_: argparse.Namespace) -> int:
@@ -113,14 +152,36 @@ def _parser() -> argparse.ArgumentParser:
     commands.add_parser("logout", help="end the session").set_defaults(run=_logout)
     commands.add_parser("doctor", help="check the setup and say how to fix it").set_defaults(run=_doctor)
 
+    begin = commands.add_parser("start", help="start the pipeline on a ticket")
+    begin.add_argument("ticket", help="a key such as PROJ-123, or its link")
+    begin.add_argument("--story", metavar="FOLDER", help="pick up a story folder that already exists")
+    begin.set_defaults(run=_start)
+    proceed = commands.add_parser("next", help="the current card, or the one after it")
+    proceed.add_argument("--run", dest="run_name", metavar="NAME", help="which run, when there is more than one")
+    proceed.add_argument("--done", metavar="STEP", help="the step that was just finished")
+    proceed.add_argument("--story", metavar="FOLDER", help="the story folder, once it is settled")
+    proceed.add_argument("--advance", action="store_true", help="the user said to go on to the next stage")
+    proceed.add_argument("--step", metavar="STEP", help="show one card of this stage without moving on")
+    proceed.set_defaults(run=_next)
+    template = commands.add_parser("template", help="print the layout of an artifact")
+    template.add_argument("name")
+    template.add_argument("--run", dest="run_name", metavar="NAME", help="which run, when there is more than one")
+    template.set_defaults(run=_template)
+    tool = commands.add_parser("tool", help="run a tool on this computer; nothing is sent")
+    tool.add_argument("name", choices=_tool_names())
+    tool.add_argument("arguments", nargs=argparse.REMAINDER)
+    tool.set_defaults(run=_tool)
+
     check = commands.add_parser("check", help="send files to a check and print its result")
     check.add_argument("--list", action="store_true", help="show which files would be sent, and send nothing")
+    check.add_argument("--with", dest="also", action="append", default=[], metavar="PATH", help="also send this file")
     check.add_argument("name", help="the check to run")
     check.add_argument("arguments", nargs=argparse.REMAINDER, help="paths and options for the check")
     check.set_defaults(run=_check)
 
     render = commands.add_parser("render", help="fill or check a sprint workbook on this computer")
     render.add_argument("--list", action="store_true", help="show what would be sent, and send nothing")
+    render.add_argument("--with", dest="also", action="append", default=[], metavar="PATH", help="also send this file")
     render.add_argument("kind", choices=sorted(RENDERED_BY), help="what to fill")
     render.add_argument("arguments", nargs=argparse.REMAINDER, help="the workbook, then paths and options")
     render.set_defaults(run=_render)
@@ -128,10 +189,10 @@ def _parser() -> argparse.ArgumentParser:
     admin = commands.add_parser("admin", help="manage access (operator only)")
     actions = admin.add_subparsers(required=True, metavar="action")
     actions.add_parser("users", help="list who has access").set_defaults(run=_users)
-    for name, text, run in (("allow", "give access", _allow), ("revoke", "remove access", _revoke)):
+    for name, text, handler in (("allow", "give access", _allow), ("revoke", "remove access", _revoke)):
         action = actions.add_parser(name, help=text)
         action.add_argument("username", help="GitHub username")
-        action.set_defaults(run=run)
+        action.set_defaults(run=handler)
     return parser
 
 

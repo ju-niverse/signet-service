@@ -1,0 +1,180 @@
+from __future__ import annotations
+
+import json
+import re
+import subprocess
+import sys
+from pathlib import Path
+
+from test_check import STORY, CheckCase
+from test_qah import ServiceCase
+
+from qah import __version__, run
+
+ROOT = Path(__file__).resolve().parent.parent
+CARD = {
+    "kind": "step",
+    "playbook": "0.1.0",
+    "stage": 1,
+    "name": "Spec ingest",
+    "step": {
+        "id": "1.rules",
+        "title": "The rules",
+        "instruction": "Quote,\nnever \x1b[2Jguess.",
+        "inputs": ["the ticket"],
+        "checks": [],
+        "produces": [],
+    },
+    "steps": ["1.rules", "1.write"],
+    "optional": [{"id": "1.publish", "title": "Publish"}],
+    "tools": ["Read"],
+    "unsigned": [],
+    "marker": "abc123",
+}
+
+
+def card(step: str, **changes: object) -> dict:
+    return {**CARD, "step": {**CARD["step"], "id": step}, **changes}
+
+
+class RunTests(CheckCase):
+    def answer(self, reply: dict) -> None:
+        self.fake.replies["/v1/next"] = (200, reply)
+
+    def begin(self) -> str:
+        self.answer(CARD)
+        status, out = self.run_qah("start", "https://acme.example/browse/PROJ-1?focused=2")
+        self.assertEqual(status, 0, out)
+        return out
+
+    def test_start_prints_the_card_and_what_to_run_after_it(self) -> None:
+        out = self.begin()
+        self.assertEqual(self.sent(), {"stage": 1, "done": [], "files": {}, "advance": False})
+        for part in ("Quote,\nnever", "step 1 of 2", "Needs: the ticket", "Bash for `qah` only", "ref abc123"):
+            self.assertIn(part, out)
+        self.assertIn("qah next --run proj-1 --done 1.rules --story", out)
+        self.assertIn("Only if the user asks for it: qah next --run proj-1 --step 1.publish", out)
+        self.assertNotIn("\x1b", out)
+
+    def test_only_names_and_statuses_are_sent(self) -> None:
+        folder = self.root / STORY
+        (folder / "spec.md").write_text("---\ntitle: x\nstatus: signed-off\n---\nsecret text\n", encoding="utf-8")
+        (folder / "claims.json").write_text('{"status": "draft", "quote": "secret text"}', encoding="utf-8")
+        (folder / "broken.json").write_text("{", encoding="utf-8")
+        (folder / "body.md").write_text("no frontmatter\nstatus: signed-off\n", encoding="utf-8")
+        self.begin()
+        self.answer(card("1.write"))
+        self.assertEqual(self.run_qah("next", "--done", "1.rules", "--story", STORY)[0], 0)
+        sent = self.sent()
+        self.assertEqual(sent["files"], {"spec.md": "signed-off", "claims.json": "draft"})
+        self.assertEqual((sent["done"], sent["playbook"]), (["1.rules"], "0.1.0"))
+        self.assertNotIn("secret", self.fake.requests[-1][3])
+
+    def test_a_step_is_done_in_order_and_next_repeats_the_card(self) -> None:
+        self.begin()
+        status, out = self.run_qah("next", "--done", "1.write")
+        self.assertEqual(status, 2)
+        self.assertIn("the current step is 1.rules", out)
+        self.run_qah("next")
+        self.assertEqual(self.sent()["done"], [])
+
+    def test_looking_at_a_card_does_not_move_the_run(self) -> None:
+        self.begin()
+        self.answer(card("1.publish"))
+        self.assertIn("go back to the run: qah next --run proj-1", self.run_qah("next", "--step", "1.publish")[1])
+        self.assertEqual(run.find(self.root, None).current, "1.rules")
+
+    def test_a_gate_says_what_it_waits_for_and_a_sign_off_waits_for_the_user(self) -> None:
+        self.begin()
+        self.answer(card("1.sign-off", kind="gate", unsigned=["spec.md"]))
+        self.assertIn("Waiting for sign-off: spec.md", self.run_qah("next", "--done", "1.rules")[1])
+        following = {"stage": 2, "name": "Claims", "summary": "Extract the claims."}
+        self.answer({"kind": "signed", "playbook": "0.1.0", "stage": 1, "name": "Spec ingest", "next": following})
+        out = self.run_qah("next")[1]
+        self.assertIn("Only when they say to go on, run: qah next --run proj-1 --advance", out)
+        self.answer(card("2.rules", stage=2, name="Claims", steps=["2.rules"]))
+        self.run_qah("next", "--advance")
+        self.assertTrue(self.sent()["advance"])
+        self.assertEqual((run.find(self.root, None).stage, run.find(self.root, None).done), (2, ()))
+
+    def test_a_refusal_changes_nothing(self) -> None:
+        self.begin()
+        before = run.find(self.root, None)
+        self.fake.replies["/v1/next"] = (409, {"code": "not_signed_off", "message": "Go back to it."})
+        self.assertIn("Go back to it.", self.run_qah("next", "--done", "1.rules")[1])
+        self.assertEqual(run.find(self.root, None), before)
+
+    def test_two_runs_have_to_be_told_apart(self) -> None:
+        self.begin()
+        self.run_qah("start", "PROJ-2")
+        self.assertIn("--run proj-1 or --run proj-2", self.run_qah("next")[1])
+        self.assertEqual(self.run_qah("next", "--run", "PROJ-2")[0], 0)
+        self.assertIn("already started", self.run_qah("start", "PROJ-2")[1])
+
+    def test_a_story_is_picked_up_where_its_files_say(self) -> None:
+        self.answer(card("2.rules", stage=2, steps=["2.rules"]))
+        self.run_qah("start", "PROJ-1", "--story", STORY)
+        self.assertNotIn("stage", self.sent())
+        self.assertEqual(run.find(self.root, None).stage, 2)
+
+    def test_a_story_outside_the_knowledge_base_is_refused(self) -> None:
+        self.begin()
+        for story in ("tests", "../x", "/tmp", ".qa-kb"):
+            self.assertEqual(self.run_qah("next", "--story", story)[0], 2, story)
+
+    def test_a_template_comes_from_the_playbook_of_the_run(self) -> None:
+        self.begin()
+        self.fake.replies["/v1/template/qa-kb/gaps.md?playbook=0.1.0"] = (200, {"name": "x", "text": "# Gaps\n"})
+        self.assertEqual(self.run_qah("template", "qa-kb/gaps.md"), (0, "# Gaps\n"))
+
+
+class SettingsTests(CheckCase):
+    def test_paths_the_settings_mention_are_named_and_not_sent(self) -> None:
+        settings = "pause: {flag_file: .qa-kb/LOOP-PAUSED}\nspecs: tests/\nkey: .env\nref: docs/none.md\nup: ../x\n"
+        (self.root / ".qa-kb/gate.yaml").write_text(settings, encoding="utf-8")
+        self.run_qah("check", "lint", "paused")
+        self.assertEqual(self.sent()["present"], ["tests/"])
+        (self.root / ".qa-kb/LOOP-PAUSED").write_text("held", encoding="utf-8")
+        self.run_qah("check", "lint", "paused")
+        self.assertEqual(self.sent()["present"], [".qa-kb/LOOP-PAUSED", "tests/"])
+
+    def test_a_file_the_check_asks_for_can_be_added(self) -> None:
+        self.run_qah("check", "--with", "tests/a.spec.ts", "lint", STORY)
+        self.assertEqual(self.sent()["args"], [STORY])
+        self.assertIn("tests/a.spec.ts", self.sent()["files"])
+        self.assertEqual(self.run_qah("check", "--with", ".env", "lint")[0], 2)
+        self.assertEqual(self.run_qah("check", "--with", "gone.md", "lint")[0], 2)
+
+
+class ToolTests(CheckCase):
+    def test_a_tool_runs_here_and_sends_nothing(self) -> None:
+        spec = self.root / STORY / "spec.md"
+        spec.write_text("---\nstatus: draft\n---\nText.\n", encoding="utf-8")
+        claims = self.root / STORY / "claims.json"
+        claims.write_text('{"status": "draft"}', encoding="utf-8")
+        before = len(self.fake.requests)
+        self.assertEqual(self.run_qah("tool", "fm-status", str(claims), "--to", "signed-off", "--stamp-inputs")[0], 0)
+        self.assertEqual(len(self.fake.requests), before)
+        signed = json.loads(claims.read_text(encoding="utf-8"))
+        self.assertEqual((signed["status"], list(signed["inputs"])), ("signed-off", ["spec.md"]))
+
+    def test_every_tool_starts(self) -> None:
+        folder = ROOT / "src/qah/tools"
+        tools = [p for p in folder.glob("*.py") if not p.name.startswith("_")]
+        self.assertGreater(len(tools), 3)
+        for tool in tools:
+            done = subprocess.run([sys.executable, str(tool), "--help"], capture_output=True, text=True)
+            self.assertIn(done.returncode, (0, 3), f"{tool.name}: {done.stderr}")  # 3: an optional package is missing
+
+
+class PackageTests(ServiceCase):
+    def test_versions_agree(self) -> None:
+        plugin = json.loads((ROOT / ".claude-plugin/plugin.json").read_text(encoding="utf-8"))
+        self.assertEqual(plugin["version"], __version__)
+
+    def test_the_skill_names_only_commands_that_exist(self) -> None:
+        text = (ROOT / "skills/qa/SKILL.md").read_text(encoding="utf-8")
+        command = [sys.executable, "-m", "qah", "--help"]
+        help_text = subprocess.run(command, capture_output=True, text=True, check=True).stdout
+        for command in set(re.findall(r"`qah ([a-z]+)", text)):
+            self.assertRegex(help_text, rf"(?m)^    {command}\s")

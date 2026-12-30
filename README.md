@@ -12,11 +12,26 @@ Needs Python 3.10 or later and [pipx](https://pipx.pypa.io). On Linux it also ne
 pipx install git+https://github.com/dntthuan064/siignet
 ```
 
+To read Word, PDF and PowerPoint attachments, install `"siignet[attachments] @ git+https://github.com/dntthuan064/siignet"`
+instead. Then add the skill to Claude Code:
+
+```sh
+claude plugin marketplace add dntthuan064/siignet
+claude plugin install siignet@siignet
+```
+
 ## Use
+
+In Claude Code, from the project's top folder, ask for QA on a ticket or run `/siignet:qa PROJ-123`. The skill works
+through one step at a time and stops for your sign-off after each stage. The service has stages 1 and 2 so far.
+
+The same commands work by hand:
 
 ```sh
 qah login --service https://<address>   # the operator gives you the address
 qah doctor                              # is everything working, and if not, what to run
+qah start PROJ-123                      # the first step for a ticket
+qah next                                # the current step again, or where the run stands
 qah check <name> <story-folder>         # send files to a check and print its result
 qah check --list <name> <story-folder>  # show what would be sent, and send nothing
 qah render workbook sprint.xlsx --sprint "Sprint 1" --story <story-folder> --write
@@ -44,9 +59,15 @@ The operator manages access with `qah admin users`, `qah admin allow <username>`
 
 ## What is sent
 
-**`qah check`** sends the text files you name, plus the settings and change requests in `.qa-kb/`. The service runs the check in
-memory and keeps nothing. When you name the whole project, `.gitignore`, the ESLint settings and
+**`qah start`** and **`qah next`** send the step the run is at, and the name and sign-off status of each file in the
+story folder. They never send what a file says. The run is kept in `.qa-kb/.qa-runs/` in your project.
+
+**`qah check`** sends the text files you name, plus the settings and change requests in `.qa-kb/`. It also names
+the paths those settings mention, so a check can tell whether they exist. The service runs the check in memory and
+keeps nothing. When you name the whole project, `.gitignore`, the ESLint settings and
 `.github/workflows/` go too.
+
+**`qah tool`** runs on your computer and sends nothing.
 
 **`qah render`** also sends the values in the workbook you name, as text. The `.xlsx` itself is read and written
 only on your computer. It sends the *names* of evidence files in the story folder, never their content, because

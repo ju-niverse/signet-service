@@ -1,0 +1,11 @@
+{
+  "name": "siignet",
+  "owner": { "name": "Jun" },
+  "plugins": [
+    {
+      "name": "siignet",
+      "source": "./",
+      "description": "Runs the signet QA pipeline one step at a time, from a ticket to signed-off work, through the qah command."
+    }
+  ]
+}

@@ -26,7 +26,9 @@ PRIVATE_NAME_RE = re.compile(r"secret|credential|password|token|storage-?state|(
 # Hidden, but project settings a check reads. They are sent when the whole project is, and never written.
 SENT_SETTINGS_RE = re.compile(r"\.gitignore|\.eslintrc(?:\.\w+)?|\.github/workflows/[^/]+\.(?:ya?ml|md)")
 CONTEXT_PATTERNS = ("**/*.yaml", "**/change-requests/*.md")
-MAX_BYTES = 1_800_000
+# A word in a settings file that could be a path.
+SETTING_PATH_RE = re.compile(r"[\w.@-][\w./@-]*")
+MAX_BYTES = 7_500_000
 
 
 def may_write(path: PurePosixPath) -> bool:
@@ -115,13 +117,37 @@ def _names_only(root: Path, paths: list[Path], sent: dict[str, str]) -> list[str
     return sorted(names)
 
 
-def collect(root: Path, args: list[str], *, rendering: bool = False) -> Selection:
-    """What to send for these arguments. Only `rendering` lets a workbook's values go, and evidence be named."""
+def _named_in_settings(root: Path, files: dict[str, str]) -> list[str]:
+    """Paths the project's settings mention, if they exist and were not sent.
+
+    A check asks whether they exist: a specs folder, a reference document, the file that pauses all work.
+    Unnamed, each would be reported as missing.
+    """
+    names = set()
+    for text in (text for name, text in files.items() if name.startswith(KB) and name.endswith((".yaml", ".yml"))):
+        for word in set(SETTING_PATH_RE.findall(text)):
+            path = root / word
+            if ".." in word or PRIVATE_NAME_RE.search(path.name) or not path.exists():
+                continue
+            name = _relative(root, path).as_posix()
+            if name != "." and name not in files:
+                names.add(f"{name}/" if path.is_dir() else name)
+    return sorted(names)
+
+
+def collect(root: Path, args: list[str], *, rendering: bool = False, extra: tuple[str, ...] = ()) -> Selection:
+    """What to send for these arguments, plus `extra` files the check needs and takes no argument for.
+
+    Only `rendering` lets a workbook's values go, and evidence be named.
+    """
     root = root.resolve()
     named = _named(root, args)
     if named.workbooks and not rendering:
         raise QahError("a workbook goes through: qah render")
-    text_paths = [p for p in named.paths if p.suffix.lower() != WORKBOOK]
+    named_paths = [*named.paths, *_named(root, list(extra)).paths]
+    if missing := [name for name in extra if not (root / name).exists()]:
+        raise QahError(f"{missing[0]} does not exist")
+    text_paths = [p for p in named_paths if p.suffix.lower() != WORKBOOK]
     for path in (p for p in text_paths if not p.is_dir()):
         if not path.exists():
             raise QahError(f"{path} does not exist")
@@ -138,9 +164,9 @@ def collect(root: Path, args: list[str], *, rendering: bool = False) -> Selectio
         if sum(len(text) for text in files.values()) > MAX_BYTES:
             break
     if sum(len(text.encode()) for text in files.values()) > MAX_BYTES:
-        raise QahError("that is over 1.8 MB of files; name one story or a smaller folder")
-    present = _names_only(root, text_paths, files) if rendering else []
-    return Selection(named.arguments, files, present, named.workbooks)
+        raise QahError("that is over 7.5 MB of files; name one story or a smaller folder")
+    present = {*_named_in_settings(root, files), *(_names_only(root, text_paths, files) if rendering else [])}
+    return Selection(named.arguments, files, sorted(present), named.workbooks)
 
 
 def _replace(target: Path, data: bytes | None, book: Any) -> None:
