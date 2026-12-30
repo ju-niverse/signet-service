@@ -15,6 +15,7 @@ from qah import keychain, service
 from qah.errors import QahError, SignedOut, printable
 
 WAIT_SECONDS = 300.0
+POLL_SECONDS = 0.05
 SCOPE = "signet"
 CALLBACK = "/callback"
 DONE_PAGE = (
@@ -93,7 +94,7 @@ def login(address: str, *, open_browser: bool = True) -> str:
     """Signs in, saves the session and returns the GitHub username."""
     verifier = secrets.token_urlsafe(48)
     with _Listener(secrets.token_urlsafe(24)) as listener:
-        threading.Thread(target=listener.serve_forever, daemon=True).start()
+        threading.Thread(target=listener.serve_forever, args=(POLL_SECONDS,), daemon=True).start()
         try:
             client_id = _register(address, listener.redirect_uri)
             code = _ask_browser(address, client_id, listener, verifier, open_browser)

@@ -3,23 +3,28 @@
 Examples:
   qah login --service https://<address>
   qah doctor
+  qah check <name> <story-folder>
+  qah check --list <name> <story-folder>      # show what would be sent, send nothing
   qah admin allow <github-username>
 
 Exit codes:
   0  done, or healthy
-  1  doctor found a problem
+  1  doctor or a check found a problem
   2  the command could not be carried out
 """
 
 from __future__ import annotations
 
 import argparse
+import re
 import sys
+from pathlib import Path
 
-from qah import __version__, doctor, service, signin
-from qah.errors import QahError, printable
+from qah import __version__, doctor, project, service, signin
+from qah.errors import QahError, printable, printable_lines
 
 INTERRUPTED = 130
+CHECK_NAME_RE = re.compile(r"[a-z][a-z0-9_-]{0,63}")
 
 
 def _login(args: argparse.Namespace) -> int:
@@ -42,6 +47,24 @@ def _doctor(_: argparse.Namespace) -> int:
     for check in checks:
         print(f"{'ok  ' if check.ok else 'FAIL'}  {check.name}: {check.detail}")
     return 0 if all(check.ok for check in checks) else 1
+
+
+def _check(args: argparse.Namespace) -> int:
+    if not CHECK_NAME_RE.fullmatch(args.name):
+        raise QahError("a check name has only lowercase letters, digits and dashes")
+    root = Path.cwd()
+    arguments, files = project.collect(root, args.arguments)
+    if args.list:
+        print("\n".join(files) or "No files would be sent.")
+        return 0
+    reply = service.call(f"/v1/check/{args.name.replace('_', '-')}", {"args": arguments, "files": files})
+    status, produced = int(reply["exit"]), dict(reply["files"])
+    sys.stdout.write(printable_lines(reply["stdout"]))
+    sys.stderr.write(printable_lines(reply["stderr"]))
+    for name in project.write_back(root, produced):
+        print(f"wrote {name}", file=sys.stderr)
+    # Anything outside the contract must not read as a pass: a shell keeps only the low byte.
+    return status if status in {0, 1, 2} else 2
 
 
 def _users(_: argparse.Namespace) -> int:
@@ -76,6 +99,12 @@ def _parser() -> argparse.ArgumentParser:
     login.set_defaults(run=_login)
     commands.add_parser("logout", help="end the session").set_defaults(run=_logout)
     commands.add_parser("doctor", help="check the setup and say how to fix it").set_defaults(run=_doctor)
+
+    check = commands.add_parser("check", help="send files to a check and print its result")
+    check.add_argument("--list", action="store_true", help="show which files would be sent, and send nothing")
+    check.add_argument("name", help="the check to run")
+    check.add_argument("arguments", nargs=argparse.REMAINDER, help="paths and options for the check")
+    check.set_defaults(run=_check)
 
     admin = commands.add_parser("admin", help="manage access (operator only)")
     actions = admin.add_subparsers(required=True, metavar="action")

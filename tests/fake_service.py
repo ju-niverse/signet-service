@@ -20,6 +20,7 @@ class FakeService:
         self.valid_access = "access-1"
         self.valid_refresh = "refresh-1"
         self.minimum = "0.1.0"
+        self.check: dict[str, Any] = {}
         outer = self
 
         class Handler(BaseHTTPRequestHandler):
@@ -34,7 +35,7 @@ class FakeService:
 
         self.server = ThreadingHTTPServer(("127.0.0.1", 0), Handler)
         self.url = f"http://127.0.0.1:{self.server.server_port}"
-        threading.Thread(target=self.server.serve_forever, daemon=True).start()
+        threading.Thread(target=self.server.serve_forever, args=(0.02,), daemon=True).start()
 
     def close(self) -> None:
         self.server.shutdown()
@@ -61,8 +62,10 @@ class FakeService:
         if http.headers.get("Authorization") != f"Bearer {self.valid_access}":
             return 401, {"error": "invalid_token"}
         if http.path == "/v1/version":
-            client = {"latest": "0.1.0", "minimum": self.minimum}
+            client = {"latest": "0.2.0", "minimum": self.minimum}
             return 200, {"line": "latest", "playbook": "0.0.0", "client": client, "user": "alice"}
+        if http.path == "/v1/check/lint":
+            return 200, {"exit": 0, "stdout": "ok\n", "stderr": "", "files": {}, **self.check}
         if http.path == "/v1/admin/users":
             return 200, {"users": [{"id": "42", "login": "alice", "added": "2026-12-29T00:00:00.000Z"}]}
         if http.path == "/v1/admin/allow":
