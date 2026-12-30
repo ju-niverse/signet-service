@@ -9,14 +9,14 @@ Needs Python 3.10 or later and [pipx](https://pipx.pypa.io). On Linux it also ne
 (Debian and Ubuntu: `apt install libsecret-tools`) and an unlocked keyring.
 
 ```sh
-pipx install git+https://github.com/dntthuan064/siignet
+pipx install git+https://github.com/ju-niverse/siignet
 ```
 
-To read Word, PDF and PowerPoint attachments, install `"siignet[attachments] @ git+https://github.com/dntthuan064/siignet"`
+To read Word, PDF and PowerPoint attachments, install `"siignet[attachments] @ git+https://github.com/ju-niverse/siignet"`
 instead. Then add the skill to Claude Code:
 
 ```sh
-claude plugin marketplace add dntthuan064/siignet
+claude plugin marketplace add ju-niverse/siignet
 claude plugin install siignet@siignet
 ```
 
