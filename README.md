@@ -23,7 +23,8 @@ claude plugin install siignet@siignet
 ## Use
 
 In Claude Code, from the project's top folder, ask for QA on a ticket or run `/siignet:qa PROJ-123`. The skill works
-through one step at a time and stops for your sign-off after each stage. The service has stages 1 and 2 so far.
+through one step at a time and stops for your sign-off after each stage. The service has stages 1 to 5 so
+far: from a ticket to signed-off test cases.
 
 The same commands work by hand:
 
@@ -50,6 +51,16 @@ claude mcp add --transport http signet https://<address>/mcp
 The operator manages access with `qah admin users`, `qah admin allow <username>` and
 `qah admin revoke <username>`.
 
+## The write guard
+
+While a run is under way in a project, the plugin checks each file Claude Code is about to write against the
+project's own policy in `.qa-kb/gate.yaml`, and stops the write if the policy refuses it. A signed-off file can't be
+edited, for example. If the service can't be reached, nothing under `.qa-kb/` is written; the rest of the project is
+not held up. Only Claude Code's file tools are guarded, not shell commands. Runs are kept in `.qa-kb/.qa-runs/`, and
+deleting that folder turns the guard off.
+
+`qah gate <file>` asks the same question by hand.
+
 ## What it keeps
 
 - Your session goes in the macOS Keychain or the Linux keyring, never in a file. Programs running as you may
@@ -66,6 +77,9 @@ story folder. They never send what a file says. The run is kept in `.qa-kb/.qa-r
 the paths those settings mention, so a check can tell whether they exist. The service runs the check in memory and
 keeps nothing. When you name the whole project, `.gitignore`, the ESLint settings and
 `.github/workflows/` go too.
+
+**The write guard** sends the name of the file about to be written, and the project's settings and change requests.
+For a file in `.qa-kb/` it sends the current text as well, because a signed-off file is recognised by its status line.
 
 **`qah tool`** runs on your computer and sends nothing.
 

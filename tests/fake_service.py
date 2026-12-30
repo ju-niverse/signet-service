@@ -62,7 +62,7 @@ class FakeService:
         if http.headers.get("Authorization") != f"Bearer {self.valid_access}":
             return 401, {"error": "invalid_token"}
         if http.path == "/v1/version":
-            client = {"latest": "0.3.0", "minimum": self.minimum}
+            client = {"latest": "0.5.0", "minimum": self.minimum}
             return 200, {"line": "latest", "playbook": "0.0.0", "client": client, "user": "alice"}
         if http.path in {"/v1/check/lint", "/v1/check/workbook-build"}:
             return 200, {"exit": 0, "stdout": "ok\n", "stderr": "", "files": {}, **self.check}

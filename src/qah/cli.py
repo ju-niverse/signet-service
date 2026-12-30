@@ -25,7 +25,7 @@ import sys
 from pathlib import Path
 from urllib.parse import quote, urlencode
 
-from qah import __version__, doctor, project, run, service, signin
+from qah import __version__, doctor, guard, project, run, service, signin
 from qah.errors import QahError, printable, printable_lines
 
 INTERRUPTED = 130
@@ -97,6 +97,23 @@ def _next(args: argparse.Namespace) -> int:
     return 0
 
 
+def _gate(args: argparse.Namespace) -> int:
+    root = Path.cwd()
+    if args.hook:
+        verdicts = [guard.from_hook(sys.stdin.read())]
+    elif args.reingest:
+        target = run.allow_reingest(root, run.find(root, args.run_name), args.reingest)
+        verdicts = [guard.judge(root, Path(target), args.reingest)]
+    elif args.paths:
+        verdicts = [guard.judge(root, Path(path)) for path in args.paths]
+    else:
+        raise QahError("name the files to be written")
+    refused = [verdict.reason for verdict in verdicts if not verdict.allowed]
+    for reason in refused:
+        print(reason, file=sys.stderr)
+    return 1 if refused else 0
+
+
 def _template(args: argparse.Namespace) -> int:
     """From the run's own playbook, so an artifact keeps one shape for the whole run."""
     try:
@@ -163,6 +180,12 @@ def _parser() -> argparse.ArgumentParser:
     proceed.add_argument("--advance", action="store_true", help="the user said to go on to the next stage")
     proceed.add_argument("--step", metavar="STEP", help="show one card of this stage without moving on")
     proceed.set_defaults(run=_next)
+    gate = commands.add_parser("gate", help="may these files be written, by the project's policy")
+    gate.add_argument("paths", nargs="*", metavar="FILE")
+    gate.add_argument("--hook", action="store_true", help="read one tool call from Claude Code on standard input")
+    gate.add_argument("--reingest", metavar="ESCALATION", help="the answered escalation for replacing spec.md")
+    gate.add_argument("--run", dest="run_name", metavar="NAME", help="which run, when there is more than one")
+    gate.set_defaults(run=_gate)
     template = commands.add_parser("template", help="print the layout of an artifact")
     template.add_argument("name")
     template.add_argument("--run", dest="run_name", metavar="NAME", help="which run, when there is more than one")

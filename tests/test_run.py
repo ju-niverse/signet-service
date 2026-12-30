@@ -66,7 +66,16 @@ class RunTests(CheckCase):
         self.answer(card("1.write"))
         self.assertEqual(self.run_qah("next", "--done", "1.rules", "--story", STORY)[0], 0)
         sent = self.sent()
-        self.assertEqual(sent["files"], {"spec.md": "signed-off", "claims.json": "draft"})
+        self.assertEqual(
+            sent["files"],
+            {
+                "spec.md": "signed-off",
+                "claims.json": "draft",
+                "body.md": "",
+                "broken.json": "",
+                "testcases.md": "",
+            },
+        )
         self.assertEqual((sent["done"], sent["playbook"]), (["1.rules"], "0.1.0"))
         self.assertNotIn("secret", self.fake.requests[-1][3])
 
@@ -87,7 +96,7 @@ class RunTests(CheckCase):
     def test_a_gate_says_what_it_waits_for_and_a_sign_off_waits_for_the_user(self) -> None:
         self.begin()
         self.answer(card("1.sign-off", kind="gate", unsigned=["spec.md"]))
-        self.assertIn("Waiting for sign-off: spec.md", self.run_qah("next", "--done", "1.rules")[1])
+        self.assertIn("Waiting for: spec.md", self.run_qah("next", "--done", "1.rules")[1])
         following = {"stage": 2, "name": "Claims", "summary": "Extract the claims."}
         self.answer({"kind": "signed", "playbook": "0.1.0", "stage": 1, "name": "Spec ingest", "next": following})
         out = self.run_qah("next")[1]

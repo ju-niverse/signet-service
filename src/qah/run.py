@@ -32,6 +32,8 @@ class Run:
     current: str | None = None
     done: tuple[str, ...] = ()
     story: str | None = None
+    # The answered escalation that allows this story's pinned spec to be replaced.
+    reingest: str | None = None
 
     def save(self, root: Path) -> None:
         path = _folder(root) / f"{self.name}.json"
@@ -87,23 +89,22 @@ def _story_path(root: Path, story: str) -> str:
 
 
 def statuses(folder: Path) -> dict[str, str]:
-    """Each artifact's own status. A file without one is left out, so it can never read as signed off."""
+    """Each artifact's own status, or nothing for one that exists and states none."""
     found = {}
     for path in sorted(folder.glob("*")):
         if path.suffix == ".md" and path.is_file():
             head = FRONTMATTER_RE.match(path.read_text(encoding="utf-8", errors="replace"))
             status = STATUS_RE.search(head.group(1)) if head else None
-            value: Any = status.group(1) if status else None
+            value: Any = status.group(1) if status else ""
         elif path.suffix == ".json" and path.is_file():
             try:
                 content = json.loads(path.read_text(encoding="utf-8"))
             except ValueError:
-                continue
-            value = content.get("status") if isinstance(content, dict) else None
+                content = None
+            value = content.get("status", "") if isinstance(content, dict) else ""
         else:
             continue
-        if isinstance(value, str):
-            found[path.name] = value
+        found[path.name] = value if isinstance(value, str) else ""
     return found
 
 
@@ -127,6 +128,30 @@ def proceed(
             raise QahError(f"the current step is {run.current}, not {printable(done)}; run: qah next --run {run.name}")
         run = replace(run, done=(*run.done, done))
     return _ask(root, run, advance=advance, step=step)
+
+
+def reingest_of(root: Path, path: str) -> str | None:
+    """The escalation that covers this file, if a run in the project recorded one for its story."""
+    target = (root / path).resolve()
+    for saved in sorted(_folder(root).glob("*.json")):
+        run = _load(saved)
+        if run.reingest and run.story and target == (root / run.story / "spec.md").resolve():
+            return run.reingest
+    return None
+
+
+def allow_reingest(root: Path, run: Run, escalation: str) -> str:
+    """Record it for the story's spec.md. Whether it authorises anything is the policy's to say, on each write."""
+    if not run.story:
+        raise QahError("the story folder is not settled yet, so there is no spec to replace")
+    if not (root / escalation).is_file():
+        raise QahError(f"{escalation} does not exist")
+    replace(run, reingest=_relative_to(root, escalation)).save(root)
+    return f"{run.story}/spec.md"
+
+
+def _relative_to(root: Path, path: str) -> str:
+    return (root / path).resolve().relative_to(root.resolve()).as_posix()
 
 
 def _ask(root: Path, run: Run, *, advance: bool, step: str | None) -> str:
@@ -188,5 +213,5 @@ def _what_next(reply: service.Reply, run: Run, looked_up: bool) -> str:
     if looked_up:
         return f"Then go back to the run: {_command(run, '')}".rstrip()
     if reply["kind"] == "gate":
-        return f"Waiting for sign-off: {', '.join(reply['unsigned'])}. Then run: {_command(run, '')}{settle}".rstrip()
+        return f"Waiting for: {', '.join(reply['unsigned'])}. Then run: {_command(run, '')}{settle}".rstrip()
     return f"When this step is done, run: {_command(run, '--done ' + reply['step']['id'])}{settle}"
