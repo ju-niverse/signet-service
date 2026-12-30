@@ -80,7 +80,8 @@ def send(
         data = urlencode(form).encode()
         headers["Content-Type"] = "application/x-www-form-urlencoded"
     elif body is not None:
-        data = json.dumps(body).encode()
+        # Escaped as \u sequences, Vietnamese or Chinese text would triple in size and hit the limit.
+        data = json.dumps(body, ensure_ascii=False).encode("utf-8", errors="replace")
         headers["Content-Type"] = "application/json"
     if token:
         headers["Authorization"] = f"Bearer {token}"

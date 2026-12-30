@@ -5,6 +5,7 @@ Examples:
   qah doctor
   qah check <name> <story-folder>
   qah check --list <name> <story-folder>      # show what would be sent, send nothing
+  qah render workbook sprint.xlsx --sprint "Sprint 1" --story <story-folder> --write
   qah admin allow <github-username>
 
 Exit codes:
@@ -24,6 +25,7 @@ from qah import __version__, doctor, project, service, signin
 from qah.errors import QahError, printable, printable_lines
 
 INTERRUPTED = 130
+RENDERED_BY = {"workbook": "workbook-build", "signoff-rtm": "signoff-rtm", "velocity": "velocity"}
 CHECK_NAME_RE = re.compile(r"[a-z][a-z0-9_-]{0,63}")
 
 
@@ -49,22 +51,33 @@ def _doctor(_: argparse.Namespace) -> int:
     return 0 if all(check.ok for check in checks) else 1
 
 
-def _check(args: argparse.Namespace) -> int:
-    if not CHECK_NAME_RE.fullmatch(args.name):
-        raise QahError("a check name has only lowercase letters, digits and dashes")
+def _send(helper: str, args: argparse.Namespace, *, rendering: bool) -> int:
     root = Path.cwd()
-    arguments, files = project.collect(root, args.arguments)
+    chosen = project.collect(root, args.arguments, rendering=rendering)
     if args.list:
-        print("\n".join(files) or "No files would be sent.")
+        named = [f"{name}  (name only)" for name in chosen.present]
+        print("\n".join([*chosen.files, *named]) or "No files would be sent.")
         return 0
-    reply = service.call(f"/v1/check/{args.name.replace('_', '-')}", {"args": arguments, "files": files})
+    body = {"args": chosen.arguments, "files": chosen.files, "present": chosen.present}
+    reply = service.call(f"/v1/check/{helper}", body)
     status, produced = int(reply["exit"]), dict(reply["files"])
+    written = project.write_back(root, produced, chosen.workbooks)
     sys.stdout.write(printable_lines(reply["stdout"]))
     sys.stderr.write(printable_lines(reply["stderr"]))
-    for name in project.write_back(root, produced):
+    for name in written:
         print(f"wrote {name}", file=sys.stderr)
     # Anything outside the contract must not read as a pass: a shell keeps only the low byte.
     return status if status in {0, 1, 2} else 2
+
+
+def _check(args: argparse.Namespace) -> int:
+    if not CHECK_NAME_RE.fullmatch(args.name):
+        raise QahError("a check name has only lowercase letters, digits and dashes")
+    return _send(args.name.replace("_", "-"), args, rendering=False)
+
+
+def _render(args: argparse.Namespace) -> int:
+    return _send(RENDERED_BY[args.kind], args, rendering=True)
 
 
 def _users(_: argparse.Namespace) -> int:
@@ -105,6 +118,12 @@ def _parser() -> argparse.ArgumentParser:
     check.add_argument("name", help="the check to run")
     check.add_argument("arguments", nargs=argparse.REMAINDER, help="paths and options for the check")
     check.set_defaults(run=_check)
+
+    render = commands.add_parser("render", help="fill or check a sprint workbook on this computer")
+    render.add_argument("--list", action="store_true", help="show what would be sent, and send nothing")
+    render.add_argument("kind", choices=sorted(RENDERED_BY), help="what to fill")
+    render.add_argument("arguments", nargs=argparse.REMAINDER, help="the workbook, then paths and options")
+    render.set_defaults(run=_render)
 
     admin = commands.add_parser("admin", help="manage access (operator only)")
     actions = admin.add_subparsers(required=True, metavar="action")

@@ -8,11 +8,16 @@ from __future__ import annotations
 import os
 import re
 from collections.abc import Iterator
+from dataclasses import dataclass
 from pathlib import Path, PurePosixPath
+from typing import Any
 
+from qah import workbook
 from qah.errors import QahError
 
 KB = ".qa-kb"
+WORKBOOK = ".xlsx"
+GLOB_RE = re.compile(r"[*?\[]")
 TEXT_SUFFIXES = frozenset({".md", ".yaml", ".yml", ".json", ".csv", ".ts", ".tsx", ".js", ".mjs", ".txt"})
 SKIPPED_FOLDERS = frozenset(
     {"node_modules", "dist", "build", "__pycache__", "evidence", "screenshots", "videos", "traces", "test-results"}
@@ -53,58 +58,114 @@ def _walk(folder: Path) -> Iterator[Path]:
         yield from (Path(where, name) for name in sorted(names))
 
 
-def _named(root: Path, args: list[str]) -> tuple[list[str], list[Path]]:
-    """The arguments with paths made relative, and the paths among them that exist."""
-    clean, paths = [], []
+@dataclass(frozen=True)
+class Selection:
+    """What goes to a check. `present` holds names only: files that exist and whose content stays here."""
+
+    arguments: list[str]
+    files: dict[str, str]
+    present: list[str]
+    workbooks: frozenset[str]
+
+
+@dataclass(frozen=True)
+class _Named:
+    arguments: list[str]
+    paths: list[Path]
+    workbooks: frozenset[str]
+
+
+def _named(root: Path, args: list[str]) -> _Named:
+    """The arguments with paths made relative, and the project paths among them."""
+    clean, paths, books = [], [], set()
     for arg in args:
         option, equals, value = arg.partition("=")
-        text = value if equals and option.startswith("-") else arg
+        as_option = bool(equals) and option.startswith("-")
+        text = value if as_option else arg
         path = root / text
-        if text and not text.startswith("-") and path.exists():
-            paths.append(path)
+        is_path = bool(text) and not text.startswith("-")
+        if is_path and (path.exists() or Path(text).is_absolute() or path.suffix.lower() == WORKBOOK):
             text = str(_relative(root, path))
-        elif Path(text).is_absolute():
-            raise QahError(f"{text} does not exist")
-        clean.append(f"{option}={text}" if equals and option.startswith("-") else text)
-    return clean, paths
+            paths.append(path)
+            if path.suffix.lower() == WORKBOOK:
+                books.add(text)
+        elif is_path and GLOB_RE.search(text) and ".." not in Path(text).parts:
+            paths += sorted(root.glob(text))
+        clean.append(f"{option}={text}" if as_option else text)
+    return _Named(clean, paths, frozenset(books))
 
 
-def collect(root: Path, args: list[str]) -> tuple[list[str], dict[str, str]]:
-    """The arguments to send, and the text files behind them, keyed by path inside the project."""
+def _find(root: Path, paths: list[Path]) -> list[Path]:
+    """The files behind the named paths, and the settings of the project they belong to."""
+    kb = root / KB
+    found = [f for path in paths for f in (_walk(path) if path.is_dir() else [path])]
+    return found + [f for pattern in CONTEXT_PATTERNS for f in sorted(kb.glob(pattern))]
+
+
+def _names_only(root: Path, paths: list[Path], sent: dict[str, str]) -> list[str]:
+    """Evidence and other files a report cites. The report asks whether they exist, never what they hold."""
+    names = set()
+    for folder in (p for p in paths if p.is_dir()):
+        for file in (f for f in folder.rglob("*") if f.is_file()):
+            path = PurePosixPath(file.relative_to(root).as_posix())
+            hidden = any(part.startswith(".") and part != KB for part in path.parts)
+            hidden = hidden or "node_modules" in path.parts
+            if not hidden and not PRIVATE_NAME_RE.search(path.name) and str(path) not in sent:
+                names.add(str(path))
+    return sorted(names)
+
+
+def collect(root: Path, args: list[str], *, rendering: bool = False) -> Selection:
+    """What to send for these arguments. Only `rendering` lets a workbook's values go, and evidence be named."""
     root = root.resolve()
-    clean, paths = _named(root, args)
-    for path in (p for p in paths if p.is_file()):
+    named = _named(root, args)
+    if named.workbooks and not rendering:
+        raise QahError("a workbook goes through: qah render")
+    text_paths = [p for p in named.paths if p.suffix.lower() != WORKBOOK]
+    for path in (p for p in text_paths if not p.is_dir()):
+        if not path.exists():
+            raise QahError(f"{path} does not exist")
         if not may_travel(_relative(root, path)):
             raise QahError(f"{path.relative_to(root)} is not a kind of file qah sends")
-    found = [f for path in paths for f in (_walk(path) if path.is_dir() else [path])]
-    kb = root / KB
-    found += [f for pattern in CONTEXT_PATTERNS for f in sorted(kb.glob(pattern))]
-    files: dict[str, str] = {}
-    size = 0
-    for file in found:
+    files = {name: workbook.read(root / name) for name in sorted(named.workbooks) if (root / name).is_file()}
+    for file in _find(root, text_paths):
         if not file.is_file() or not file.resolve().is_relative_to(root):
             continue  # a link out of the project
-        name = file.relative_to(root)
+        name = file.relative_to(root).as_posix()
         # Both names of a link are checked, so a link cannot rename a private file.
-        if str(name) in files or not (may_travel(PurePosixPath(name)) and may_travel(_relative(root, file))):
-            continue
-        files[name.as_posix()] = text = file.read_bytes().decode("utf-8", errors="replace")
-        size += len(text.encode())
-        if size > MAX_BYTES:
-            raise QahError("that is over 1.8 MB of files; name one story or a smaller folder")
-    return clean, files
+        if name not in files and may_travel(PurePosixPath(name)) and may_travel(_relative(root, file)):
+            files[name] = file.read_bytes().decode("utf-8", errors="replace")
+        if sum(len(text) for text in files.values()) > MAX_BYTES:
+            break
+    if sum(len(text.encode()) for text in files.values()) > MAX_BYTES:
+        raise QahError("that is over 1.8 MB of files; name one story or a smaller folder")
+    present = _names_only(root, text_paths, files) if rendering else []
+    return Selection(named.arguments, files, present, named.workbooks)
 
 
-def write_back(root: Path, files: dict[str, str]) -> list[str]:
-    """Write what a check produced. The service is not trusted to pick paths outside the rule."""
-    root = root.resolve()
-    targets = {name: root / name for name in files}
-    for name, target in targets.items():
-        if not may_write(PurePosixPath(name)) or not target.resolve().is_relative_to(root):
-            raise QahError("the service tried to write a file it may not; nothing was written")
-    for name, target in targets.items():
-        target.parent.mkdir(parents=True, exist_ok=True)
-        temporary = target.with_name(f".{target.name}.qah")
-        temporary.write_bytes(files[name].encode("utf-8"))
+def _replace(target: Path, data: bytes | None, book: Any) -> None:
+    target.parent.mkdir(parents=True, exist_ok=True)
+    temporary = target.with_name(f".{target.name}.qah")
+    try:
+        if book is not None:
+            book.save(temporary)
+        else:
+            temporary.write_bytes(data or b"")
         temporary.replace(target)
-    return sorted(targets)
+    except OSError as error:
+        temporary.unlink(missing_ok=True)
+        raise QahError(f"{target.name} could not be written ({error.strerror})") from error
+
+
+def write_back(root: Path, files: dict[str, str], workbooks: frozenset[str] = frozenset()) -> list[str]:
+    """Write what a check produced: files the rule allows, and only the workbooks the user named."""
+    root = root.resolve()
+    for name in files:
+        allowed = name in workbooks or may_write(PurePosixPath(name))
+        if not allowed or not (root / name).resolve().is_relative_to(root):
+            raise QahError("the service tried to write a file it may not; nothing was written")
+    # Built before anything is written, so a workbook that cannot be built leaves the project as it was.
+    books = {name: workbook.build(text) for name, text in files.items() if name in workbooks}
+    for name, text in files.items():
+        _replace(root / name, text.encode("utf-8"), books.get(name))
+    return sorted(files)

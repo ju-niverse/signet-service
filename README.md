@@ -19,10 +19,12 @@ qah login --service https://<address>   # the operator gives you the address
 qah doctor                              # is everything working, and if not, what to run
 qah check <name> <story-folder>         # send files to a check and print its result
 qah check --list <name> <story-folder>  # show what would be sent, and send nothing
+qah render workbook sprint.xlsx --sprint "Sprint 1" --story <story-folder> --write
 qah logout
 ```
 
-Run `qah check` from the project's top folder. Exit codes: 0 clean, 1 findings, 2 could not run.
+`qah render` also fills `signoff-rtm` and `velocity` in the same workbook. Without `--write` it only reports.
+Run both commands from the project's top folder. Exit codes: 0 clean, 1 findings, 2 could not run.
 
 To use the service from Claude Code as an MCP server:
 
@@ -40,11 +42,15 @@ The operator manages access with `qah admin users`, `qah admin allow <username>`
 - `~/.config/qah/config.json` holds the service address and nothing else.
 - Signing in shares your public GitHub profile with the service. It asks GitHub for no other access.
 
-## What a check sends
+## What is sent
 
-The text files you name, plus the settings and change requests in `.qa-kb/`. The service runs the check in
+**`qah check`** sends the text files you name, plus the settings and change requests in `.qa-kb/`. The service runs the check in
 memory and keeps nothing. When you name the whole project, `.gitignore`, the ESLint settings and
 `.github/workflows/` go too.
+
+**`qah render`** also sends the values in the workbook you name, as text. The `.xlsx` itself is read and written
+only on your computer. It sends the *names* of evidence files in the story folder, never their content, because
+a result has to point at evidence that exists.
 
 `qah` never sends images, recordings, `evidence/` folders, other hidden files, or files whose name suggests a
 password, token or saved sign-in. The rule is `may_travel()` in [`src/qah/project.py`](src/qah/project.py). It

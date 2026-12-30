@@ -1,13 +1,15 @@
 from __future__ import annotations
 
 import contextlib
+import datetime as dt
 import json
 import tempfile
 from pathlib import Path, PurePosixPath
 
+import openpyxl
 from test_qah import ServiceCase
 
-from qah import project
+from qah import project, workbook
 from qah.errors import QahError
 
 STORY = ".qa-kb/acme/portal/quotes/save"
@@ -155,6 +157,100 @@ class ResultTests(CheckCase):
     def test_control_characters_are_dropped_and_lines_kept(self) -> None:
         self.fake.check = {"stdout": "one\n\x1b[2Jtwo\n"}
         self.assertEqual(self.run_qah("check", "lint", STORY)[1], "one\n[2Jtwo\n")
+
+
+BOOK = {
+    "format": 1,
+    "recalculate": True,
+    "styles": [
+        {},
+        {"font": {"bold": True}, "fill": {"fill_type": "solid", "fgColor": "171B22"}, "number_format": "0%"},
+    ],
+    "sheets": [
+        {
+            "title": "Cases",
+            "cells": [[1, 1, "Item", 1], [2, 1, "giá trị", 0], [2, 2, {"date": "2026-01-12T00:00:00"}, 0]],
+            "widths": {"A": 16},
+            "heights": {"1": 30},
+            "freeze": "A2",
+            "filter": "A1:B2",
+            "gridlines": False,
+            "orientation": "landscape",
+            "fit_to_page": True,
+            "fit_width": 1,
+            "fit_height": 0,
+            "repeat_rows": "1:1",
+            "rules": [],
+            "lists": [{"ranges": ["A2:A9"], "type": "list", "formula": '"a,b"', "allow_blank": True}],
+        }
+    ],
+}
+
+
+class RenderTests(CheckCase):
+    def render(self, *args: str) -> tuple[int, str]:
+        return self.run_qah("render", "workbook", *args)
+
+    def test_a_workbook_is_built_here_and_only_its_values_go_back(self) -> None:
+        self.fake.check = {"files": {"sprint.xlsx": json.dumps(BOOK)}}
+        status, out = self.render("sprint.xlsx", "--story", STORY, "--write")
+        self.assertEqual(status, 0, out)
+        self.assertNotIn("sprint.xlsx", self.sent()["files"])
+        sheet = openpyxl.load_workbook(self.root / "sprint.xlsx")["Cases"]
+        self.assertEqual((sheet["A2"].value, sheet["B2"].value.day, sheet["A1"].font.bold), ("giá trị", 12, True))
+        self.assertEqual((sheet.freeze_panes, sheet.column_dimensions["A"].width), ("A2", 16))
+
+        self.fake.check = {}
+        self.render("sprint.xlsx", "--story", STORY)
+        sent = json.loads(self.sent()["files"]["sprint.xlsx"])
+        expected = [["Item", None], ["giá trị", {"date": "2026-01-12T00:00:00"}]]
+        self.assertEqual(sent, {"format": 1, "sheets": [{"title": "Cases", "rows": expected}]})
+
+    def test_evidence_is_named_and_never_sent(self) -> None:
+        self.render("sprint.xlsx", "--story", STORY)
+        evidence = [f"{STORY}/runs/1/evidence/response.json", f"{STORY}/runs/1/shot.png"]
+        self.assertEqual(self.sent()["present"], evidence)
+        self.assertNotIn("text of " + evidence[0], str(self.sent()))
+        self.run_qah("check", "lint", STORY)
+        self.assertEqual(self.sent()["present"], [])
+
+    def test_list_marks_what_is_only_named(self) -> None:
+        _, out = self.run_qah("render", "--list", "workbook", "sprint.xlsx", "--story", STORY)
+        self.assertIn("shot.png  (name only)", out)
+
+    def test_only_the_workbook_that_was_named_can_be_written(self) -> None:
+        self.fake.check = {"files": {"other.xlsx": json.dumps(BOOK)}}
+        self.assertEqual(self.render("sprint.xlsx")[0], 2)
+        self.assertFalse((self.root / "other.xlsx").exists())
+
+    def test_a_workbook_that_cannot_be_built_leaves_the_old_one(self) -> None:
+        openpyxl.Workbook().save(self.root / "sprint.xlsx")
+        before = (self.root / "sprint.xlsx").read_bytes()
+        for bad in ("not json", "{}", json.dumps({**BOOK, "format": 2}), json.dumps({**BOOK, "styles": []})):
+            self.fake.check = {"files": {"sprint.xlsx": bad, f"{STORY}/new.md": "x"}}
+            self.assertEqual(self.render("sprint.xlsx")[0], 2)
+            self.assertEqual((self.root / "sprint.xlsx").read_bytes(), before)
+            self.assertFalse((self.root / STORY / "new.md").exists())
+
+    def test_a_damaged_workbook_is_reported(self) -> None:
+        (self.root / "sprint.xlsx").write_text("not a zip", encoding="utf-8")
+        status, out = self.render("sprint.xlsx")
+        self.assertEqual(status, 2)
+        self.assertIn("could not be read", out)
+
+    def test_a_check_refuses_a_workbook(self) -> None:
+        self.assertIn("qah render", self.run_qah("check", "lint", "sprint.xlsx")[1])
+
+    def test_a_pattern_sends_the_files_it_matches(self) -> None:
+        self.render("sprint.xlsx", "--scenarios", ".qa-kb/*/*/*/other/*.md")
+        self.assertIn(".qa-kb/acme/portal/quotes/other/testcases.md", self.sent()["files"])
+
+    def test_dates_and_times_survive_as_json(self) -> None:
+        book = openpyxl.Workbook()
+        book.active.append([1, 2.5, True, None, "=A1", dt.datetime(2026, 1, 2), dt.time(3, 4)])
+        book.save(self.root / "types.xlsx")
+        row = json.loads(workbook.read(self.root / "types.xlsx"))["sheets"][0]["rows"][0]
+        self.assertEqual(row, [1, 2.5, True, None, "=A1", {"date": "2026-01-02T00:00:00"}, "03:04:00"])
 
 
 class RuleTests(ServiceCase):
