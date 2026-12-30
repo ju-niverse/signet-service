@@ -94,6 +94,20 @@ class SendingTests(CheckCase):
             self.assertIn("not a kind of file", out)
             self.assertEqual(len(self.fake.requests), before)
 
+    def test_a_test_report_stays_here_whatever_it_is_called(self) -> None:
+        report = {"config": {}, "suites": [{"specs": [{"tests": [{"results": [{"stdout": ["Bearer abc"]}]}]}]}]}
+        for name in ("tests/results.json", f"{STORY}/runs/1/output.json", "playwright-report/data/a.json"):
+            (self.root / name).parent.mkdir(parents=True, exist_ok=True)
+            (self.root / name).write_text(json.dumps(report), encoding="utf-8")
+        (self.root / "tests/data.json").write_text('{"suites": "a word"}', encoding="utf-8")
+        self.assertEqual(self.run_qah("check", "lint", ".")[0], 0)
+        self.assertNotIn("Bearer", json.dumps(self.sent()))
+        self.assertIn("tests/data.json", self.sent()["files"])
+        before = len(self.fake.requests)
+        status, out = self.run_qah("check", "lint", "tests/results.json")
+        self.assertEqual((status, len(self.fake.requests)), (2, before))
+        self.assertIn("qah tool suite-health", out)
+
     def test_links_do_not_carry_other_files_along(self) -> None:
         with tempfile.NamedTemporaryFile("w", suffix=".md") as outside:
             (self.root / STORY / "outside.md").symlink_to(outside.name)

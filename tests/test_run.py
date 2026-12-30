@@ -167,6 +167,40 @@ class ToolTests(CheckCase):
         signed = json.loads(claims.read_text(encoding="utf-8"))
         self.assertEqual((signed["status"], list(signed["inputs"])), ("signed-off", ["spec.md"]))
 
+    def test_a_test_run_is_checked_and_packed_without_sending_anything(self) -> None:
+        story = self.root / STORY
+        capture = story / "evidence/TC-DEMO-001/network.json"
+        capture.parent.mkdir(parents=True)
+        capture.write_text(json.dumps({"headers": {"Authorization": "Bearer abc", "Accept": "x"}}), encoding="utf-8")
+        cases = "| TC ID | Title | AC |\n|---|---|---|\n| TC-DEMO-001 | Saves | AC1 |\n"
+        (story / "testcases.md").write_text(f"---\nstatus: signed-off\n---\n{cases}", encoding="utf-8")
+        head = "| TC | ac_mapping | Status | Actual | Evidence | Re-run | Incident |\n|---|---|---|---|---|---|---|\n"
+        row = "| TC-DEMO-001 | AC1 | PASS | saved | evidence/TC-DEMO-001/network.json | — | — |\n"
+        log = story / "test-execution-log.md"
+        log.write_text(f"---\nstatus: draft\n---\n{head}{row}", encoding="utf-8")
+        report = self.root / "report.json"
+        result = {"status": "passed", "duration": 5}
+        test = {"status": "expected", "results": [result]}
+        suites = [{"title": "s", "specs": [{"title": "saves", "ok": True, "tests": [test]}]}]
+        report.write_text(json.dumps({"config": {}, "suites": suites}), encoding="utf-8")
+
+        before = len(self.fake.requests)
+        anchor = ("tool", "effort-anchor")
+        self.assertEqual(self.run_qah(*anchor, "start", STORY, "--stage", "6", "--at", "2026-01-01T09:00:00Z")[0], 0)
+        self.assertEqual(self.run_qah("tool", "execution-results", STORY)[0], 0)
+        self.assertEqual(self.run_qah("tool", "result-pack", STORY, "--write")[0], 0)
+        self.assertEqual(self.run_qah("tool", "suite-health", "report.json", "--at", "2026-01-01")[0], 0)
+        stop = ("stop", STORY, "--stage", "6", "--at", "2026-01-01T10:00:00Z", "--what", "log", "--why", "done")
+        self.assertEqual(self.run_qah(*anchor, *stop)[0], 0)
+        self.assertEqual(self.run_qah(*anchor, "report", STORY)[0], 0)
+        self.assertEqual(len(self.fake.requests), before)
+        packed = [p.read_text(encoding="utf-8") for p in (story / "pack").rglob("*.json")]
+        self.assertEqual(len(packed), 1)
+        self.assertNotIn("Bearer abc", packed[0])
+
+        log.write_text(log.read_text(encoding="utf-8").replace("network.json", "gone.json"), encoding="utf-8")
+        self.assertEqual(self.run_qah("tool", "execution-results", STORY)[0], 1)
+
     def test_every_tool_starts(self) -> None:
         folder = ROOT / "src/qah/tools"
         tools = [p for p in folder.glob("*.py") if not p.name.startswith("_")]

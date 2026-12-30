@@ -4,10 +4,166 @@
 from __future__ import annotations
 import os
 import re
+from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any
 
+_UNDERLINE_RE = re.compile("</?u>", re.I)
+_STRIKE_RE = re.compile("~~(.+?)~~", re.S)
+_BOLD_RE = re.compile("\\*\\*(.+?)\\*\\*", re.S)
+_ITALIC_STAR_RE = re.compile("(?<![\\w*])\\*([^\\s*][^*]*?[^\\s*]|\\S)\\*(?!\\w)")
+_ITALIC_UNDER_RE = re.compile("(?<![\\w_])_([^\\s_][^_]*?[^\\s_]|\\S)_(?!\\w)")
+_BACKTICK_RE = re.compile("`([^`]+)`")
+
+
+def strip_md(text: str) -> str:
+    """Reduce inline markdown emphasis to plain text."""
+    if not text:
+        return text
+    text = _UNDERLINE_RE.sub("", text)
+    text = _STRIKE_RE.sub("\\1", text)
+    text = _BOLD_RE.sub("\\1", text)
+    text = _ITALIC_STAR_RE.sub("\\1", text)
+    text = _ITALIC_UNDER_RE.sub("\\1", text)
+    text = _BACKTICK_RE.sub('"\\1"', text)
+    return text
+
+
+TC_HEADING_RE = re.compile("^##\\s+(TC-[A-Z0-9-]+-\\d+)\\s+[—–-]\\s+(.+?)\\s*$")
+META_HEADER_RE = re.compile(
+    "^\\|\\s*ac\\s*\\|\\s*category\\s*\\|\\s*technique\\s*\\|\\s*priority\\s*\\|\\s*class\\s*\\|\\s*type\\s*\\|\\s*module\\s*\\|\\s*req_id\\s*(?:\\|\\s*level\\s*(?:\\|\\s*automation\\s*)?)?\\|\\s*$"
+)
+META_KEYS_8 = ("ac", "category", "technique", "priority", "class", "type", "module", "req_id")
+META_KEYS_9 = (*META_KEYS_8, "level")
+META_KEYS_10 = (*META_KEYS_9, "automation")
+META_SEP_RE = re.compile("^\\|[\\s\\-|]+\\|\\s*$")
+SECTION_LABELS = ("Preconditions", "Steps", "Expected Result", "Test Data", "Postconditions")
+SECTION_RE = re.compile("^\\*\\*(" + "|".join(SECTION_LABELS) + "):\\*\\*\\s*(.*)$")
+INLINE_PAIR_RE = re.compile(
+    "\\*\\*(Test Data|Postconditions):\\*\\*\\s*(.*?)(?=\\s{2,}\\*\\*(?:Test Data|Postconditions):\\*\\*|$)", re.S
+)
 YamlScalar = str | int | bool | list["YamlScalar"] | None
+
+
+@dataclass
+class TestCase:
+    tc_id: str
+    title: str
+    heading_line: int
+    meta: dict[str, str] = field(default_factory=dict)
+    preconditions: str = ""
+    steps: str = ""
+    expected_result: str = ""
+    test_data: str = ""
+    postconditions: str = ""
+    raw_lines: list[str] = field(default_factory=list)
+
+
+def parse_testcases(md_text: str) -> list[TestCase]:
+    """Parse a testcases.md file into a list of TestCase objects."""
+    lines = md_text.splitlines()
+    tcs: list[TestCase] = []
+    i = 0
+    n = len(lines)
+    current: TestCase | None = None
+    current_label: str | None = None
+    buffer: list[str] = []
+
+    def _flush_section() -> None:
+        nonlocal current_label, buffer
+        if current is None or current_label is None:
+            buffer = []
+            current_label = None
+            return
+        body = "\n".join(buffer).rstrip()
+        if current_label == "Preconditions":
+            current.preconditions = body
+        elif current_label == "Steps":
+            current.steps = body
+        elif current_label == "Expected Result":
+            current.expected_result = body
+        elif current_label == "Test Data":
+            current.test_data = body
+        elif current_label == "Postconditions":
+            current.postconditions = body
+        buffer = []
+        current_label = None
+
+    def _flush_tc() -> None:
+        nonlocal current
+        if current is not None:
+            _flush_section()
+            tcs.append(current)
+            current = None
+
+    while i < n:
+        line = lines[i]
+        m = TC_HEADING_RE.match(line)
+        if m:
+            _flush_tc()
+            current = TestCase(tc_id=m.group(1), title=m.group(2), heading_line=i + 1)
+            current.raw_lines.append(line)
+            i += 1
+            continue
+        if current is None:
+            i += 1
+            continue
+        current.raw_lines.append(line)
+        if META_HEADER_RE.match(line) and i + 2 < n and META_SEP_RE.match(lines[i + 1]):
+            data_line = lines[i + 2]
+            cells = _split_md_row(data_line)
+            if len(cells) in (8, 9, 10):
+                keys = {8: META_KEYS_8, 9: META_KEYS_9, 10: META_KEYS_10}[len(cells)]
+                current.meta = dict(zip(keys, cells, strict=True))
+                current.raw_lines.append(lines[i + 1])
+                current.raw_lines.append(data_line)
+                i += 3
+                continue
+        if "**Test Data:**" in line and "**Postconditions:**" in line:
+            _flush_section()
+            pairs = INLINE_PAIR_RE.findall(line)
+            for label, body in pairs:
+                body = body.strip()
+                if label == "Test Data":
+                    current.test_data = body
+                else:
+                    current.postconditions = body
+            i += 1
+            continue
+        sec = SECTION_RE.match(line)
+        if sec:
+            _flush_section()
+            current_label = sec.group(1)
+            tail = sec.group(2)
+            if tail:
+                buffer.append(tail)
+            i += 1
+            continue
+        if line.strip() == "---":
+            _flush_tc()
+            i += 1
+            continue
+        if current_label is not None:
+            buffer.append(line)
+        i += 1
+    _flush_tc()
+    return tcs
+
+
+_UNESCAPED_PIPE_RE = re.compile("(?<!\\\\)\\|")
+
+
+def _split_md_row(row: str) -> list[str]:
+    """Split a `| a | b | c |` row into trimmed cell values, honouring `\\|` escapes."""
+    parts = _UNESCAPED_PIPE_RE.split(row)
+    if parts and parts[0].strip() == "":
+        parts = parts[1:]
+    if parts and parts[-1].strip() == "":
+        parts = parts[:-1]
+    return [p.strip() for p in parts]
+
+
+NOT_APPLICABLE: frozenset[str] = frozenset({"", "-", "--", "n/a", "na", "null", "—", "–"})
 ARTIFACT_GRAPH: list[tuple[int, str, list[str]]] = [
     (1, "spec.md", []),
     (1, "sources.json", []),
@@ -69,6 +225,24 @@ def resolve_within(root: Path, candidate: str | Path) -> Path | None:
     if target != root and root not in target.parents:
         return None
     return target
+
+
+def resolve_input(raw: str, expected: str) -> Path | None:
+    """Resolve a CLI path argument to the file this script actually reads."""
+    import sys
+    from pathlib import Path as _P
+
+    p = _P(raw)
+    if p.is_file():
+        return p
+    if p.is_dir():
+        candidate = p / expected
+        if candidate.is_file():
+            return candidate
+        print(f"error: {p} is a directory and holds no {expected}", file=sys.stderr)
+        return None
+    print(f"error: file not found: {p}", file=sys.stderr)
+    return None
 
 
 def strip_yaml_comment(value: str) -> str:
@@ -371,3 +545,23 @@ class kb_lock:
             except FileNotFoundError:
                 pass
         self._token = None
+
+
+def copy_file_atomic(src: str | Path, dst: str | Path) -> None:
+    """Copy `src` over `dst` so a concurrent reader never sees a partial file."""
+    import shutil
+    import tempfile
+
+    target = Path(dst)
+    target.parent.mkdir(parents=True, exist_ok=True)
+    fd, tmp = tempfile.mkstemp(dir=str(target.parent), prefix=f".{target.name}.", suffix=".tmp")
+    os.close(fd)
+    try:
+        shutil.copy2(str(src), tmp)
+        os.replace(tmp, target)
+    except BaseException:
+        try:
+            os.unlink(tmp)
+        except OSError:
+            pass
+        raise

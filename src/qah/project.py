@@ -5,6 +5,7 @@ The service says nothing about what to send: the choice is made here, where it c
 
 from __future__ import annotations
 
+import json
 import os
 import re
 from collections.abc import Iterator
@@ -20,7 +21,18 @@ WORKBOOK = ".xlsx"
 GLOB_RE = re.compile(r"[*?\[]")
 TEXT_SUFFIXES = frozenset({".md", ".yaml", ".yml", ".json", ".csv", ".ts", ".tsx", ".js", ".mjs", ".txt"})
 SKIPPED_FOLDERS = frozenset(
-    {"node_modules", "dist", "build", "__pycache__", "evidence", "screenshots", "videos", "traces", "test-results"}
+    {
+        "node_modules",
+        "dist",
+        "build",
+        "__pycache__",
+        "evidence",
+        "screenshots",
+        "videos",
+        "traces",
+        "test-results",
+        "playwright-report",
+    }
 )
 PRIVATE_NAME_RE = re.compile(r"secret|credential|password|token|storage-?state|(?:^|[._-])auth(?:[._-]|$)|\.env", re.I)
 # Hidden, but project settings a check reads. They are sent when the whole project is, and never written.
@@ -43,6 +55,18 @@ def may_write(path: PurePosixPath) -> bool:
 def may_travel(path: PurePosixPath) -> bool:
     """What may be sent."""
     return may_write(path) or bool(SENT_SETTINGS_RE.fullmatch(str(path)))
+
+
+def is_test_report(path: PurePosixPath, text: str) -> bool:
+    """A runner's report holds page text, console output and attachments, under any file name."""
+    if path.suffix.lower() != ".json" or '"suites"' not in text:
+        return False
+    try:
+        content = json.loads(text)
+    except ValueError:
+        return True  # cut short or damaged, and it still says "suites"
+    reports = content if isinstance(content, list) else [content]
+    return any(isinstance(r, dict) and isinstance(r.get("suites"), list) for r in reports)
 
 
 def _relative(root: Path, path: Path) -> PurePosixPath:
@@ -153,6 +177,8 @@ def collect(root: Path, args: list[str], *, rendering: bool = False, extra: tupl
             raise QahError(f"{path} does not exist")
         if not may_travel(_relative(root, path)):
             raise QahError(f"{path.relative_to(root)} is not a kind of file qah sends")
+        if is_test_report(_relative(root, path), path.read_text(encoding="utf-8", errors="replace")):
+            raise QahError(f"{path.name} is a test report, which stays here; use: qah tool suite-health")
     files = {name: workbook.read(root / name) for name in sorted(named.workbooks) if (root / name).is_file()}
     for file in _find(root, text_paths):
         if not file.is_file() or not file.resolve().is_relative_to(root):
@@ -160,7 +186,9 @@ def collect(root: Path, args: list[str], *, rendering: bool = False, extra: tupl
         name = file.relative_to(root).as_posix()
         # Both names of a link are checked, so a link cannot rename a private file.
         if name not in files and may_travel(PurePosixPath(name)) and may_travel(_relative(root, file)):
-            files[name] = file.read_bytes().decode("utf-8", errors="replace")
+            text = file.read_bytes().decode("utf-8", errors="replace")
+            if not is_test_report(PurePosixPath(name), text):
+                files[name] = text
         if sum(len(text) for text in files.values()) > MAX_BYTES:
             break
     if sum(len(text.encode()) for text in files.values()) > MAX_BYTES:

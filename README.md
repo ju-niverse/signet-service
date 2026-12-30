@@ -23,8 +23,8 @@ claude plugin install siignet@siignet
 ## Use
 
 In Claude Code, from the project's top folder, ask for QA on a ticket or run `/siignet:qa PROJ-123`. The skill works
-through one step at a time and stops for your sign-off after each stage. The service has stages 1 to 5 so
-far: from a ticket to signed-off test cases.
+through one step at a time and stops for your sign-off after each stage. There are
+seven stages, from a ticket to a completion report. Stage 6 runs the test cases, on your computer and with your access.
 
 The same commands work by hand:
 
@@ -81,13 +81,14 @@ keeps nothing. When you name the whole project, `.gitignore`, the ESLint setting
 **The write guard** sends the name of the file about to be written, and the project's settings and change requests.
 For a file in `.qa-kb/` it sends the current text as well, because a signed-off file is recognised by its status line.
 
-**`qah tool`** runs on your computer and sends nothing.
+**`qah tool`** runs on your computer and sends nothing. The tools for a test run are among them: checking its evidence,
+packing it for a reviewer, and reading the test runner's report.
 
 **`qah render`** also sends the values in the workbook you name, as text. The `.xlsx` itself is read and written
 only on your computer. It sends the *names* of evidence files in the story folder, never their content, because
 a result has to point at evidence that exists.
 
-`qah` never sends images, recordings, `evidence/` folders, other hidden files, or files whose name suggests a
+`qah` never sends images, recordings, `evidence/` folders, Playwright's JSON reports, other hidden files, or files whose name suggests a
 password, token or saved sign-in. The rule is `may_travel()` in [`src/qah/project.py`](src/qah/project.py). It
 goes by name and type, not content, so keep secrets out of your notes and test cases.
 
