@@ -34,20 +34,22 @@ class Run:
     story: str | None = None
     # The answered escalation that allows this story's pinned spec to be replaced.
     reingest: str | None = None
+    # A story of an epic: it may start stage 2 on drafts, and both stages are signed off at the end of stage 2.
+    ahead: bool = False
 
     def save(self, root: Path) -> None:
-        path = _folder(root) / f"{self.name}.json"
+        path = folder_of_runs(root) / f"{self.name}.json"
         path.parent.mkdir(exist_ok=True)
         temporary = path.with_suffix(".tmp")
         temporary.write_text(json.dumps(asdict(self), indent=2) + "\n", encoding="utf-8")
         temporary.replace(path)
 
 
-def _folder(root: Path) -> Path:
+def folder_of_runs(root: Path) -> Path:
     return root / KB / RUNS
 
 
-def _name_of(ticket: str) -> str:
+def name_of(ticket: str) -> str:
     """`PROJ-1` and a link to it name the same run."""
     last = ticket.split("?")[0].split("#")[0].rstrip("/").rpartition("/")[2]
     name = NAME_RE.sub("-", last.lower()).strip("-")[:MAX_NAME]
@@ -67,11 +69,11 @@ def _load(path: Path) -> Run:
 def find(root: Path, name: str | None) -> Run:
     """The run that was named, or the only one there is."""
     if name:
-        path = _folder(root) / f"{_name_of(name)}.json"
+        path = folder_of_runs(root) / f"{name_of(name)}.json"
         if not path.is_file():
-            raise QahError(f"there is no run named {_name_of(name)}; run: qah start {printable(name)}")
+            raise QahError(f"there is no run named {name_of(name)}; run: qah start {printable(name)}")
         return _load(path)
-    paths = sorted(_folder(root).glob("*.json"))
+    paths = sorted(folder_of_runs(root).glob("*.json"))
     if not paths:
         raise QahError("no run has been started here; run: qah start <ticket>")
     if len(paths) > 1:
@@ -79,7 +81,7 @@ def find(root: Path, name: str | None) -> Run:
     return _load(paths[0])
 
 
-def _story_path(root: Path, story: str) -> str:
+def story_path(root: Path, story: str) -> str:
     """The folder may not exist yet: stage 1 settles its name before it writes there."""
     path = (root / story).resolve()
     kb = (root / KB).resolve()
@@ -111,8 +113,8 @@ def statuses(folder: Path) -> dict[str, str]:
 def start(root: Path, ticket: str, story: str | None) -> str:
     if not (root / KB).is_dir():
         raise QahError(f"this folder has no {KB}/; go to the project's top folder, or set this one up with: qah init")
-    run = Run(_name_of(ticket), ticket, story=_story_path(root, story) if story else None)
-    if (_folder(root) / f"{run.name}.json").exists():
+    run = Run(name_of(ticket), ticket, story=story_path(root, story) if story else None)
+    if (folder_of_runs(root) / f"{run.name}.json").exists():
         raise QahError(f"{run.name} is already started; run: qah next --run {run.name}")
     # A story that exists is picked up where its files say it is; a new ticket starts at stage 1.
     return _ask(root, run if story else replace(run, stage=1), advance=False, step=None)
@@ -122,7 +124,7 @@ def proceed(
     root: Path, run: Run, *, done: str | None, story: str | None, advance: bool = False, step: str | None = None
 ) -> str:
     if story:
-        run = replace(run, story=_story_path(root, story))
+        run = replace(run, story=story_path(root, story))
     if done:
         if done != run.current:
             raise QahError(f"the current step is {run.current}, not {printable(done)}; run: qah next --run {run.name}")
@@ -133,7 +135,7 @@ def proceed(
 def reingest_of(root: Path, path: str) -> str | None:
     """The escalation that covers this file, if a run in the project recorded one for its story."""
     target = (root / path).resolve()
-    for saved in sorted(_folder(root).glob("*.json")):
+    for saved in sorted(folder_of_runs(root).glob("*.json")):
         run = _load(saved)
         if run.reingest and run.story and target == (root / run.story / "spec.md").resolve():
             return run.reingest
@@ -155,9 +157,17 @@ def _relative_to(root: Path, path: str) -> str:
 
 
 def _ask(root: Path, run: Run, *, advance: bool, step: str | None) -> str:
+    reply, run = ask(root, run, advance=advance, step=step)
+    return _signed(reply, run) if reply.get("step") is None else _card(reply, run, looked_up=step is not None)
+
+
+def ask(root: Path, run: Run, *, advance: bool, step: str | None = None) -> tuple[service.Reply, Run]:
+    """The service's answer for where the run stands, and the run as it now is, saved."""
     state = {"playbook": run.playbook, "stage": run.stage, "step": step}
     files = statuses(root / run.story) if run.story else {}
     body = {k: v for k, v in state.items() if v is not None} | {"done": run.done, "files": files, "advance": advance}
+    if run.ahead:
+        body["ahead"] = True
     reply = service.call("/v1/next", body)
     card = reply.get("step")
     entered = reply["stage"] != run.stage
@@ -165,7 +175,7 @@ def _ask(root: Path, run: Run, *, advance: bool, step: str | None) -> str:
     if step is None:  # looking at a card by name does not move the run
         run = replace(run, current=str(card["id"]) if card else None)
     run.save(root)
-    return _signed(reply, run) if card is None else _card(reply, run, looked_up=step is not None)
+    return reply, run
 
 
 def _command(run: Run, rest: str) -> str:
@@ -205,6 +215,11 @@ def _card(reply: service.Reply, run: Run, *, looked_up: bool) -> str:
     return "\n".join([*lines, _what_next(reply, run, looked_up), f"ref {printable(reply['marker'])}"])
 
 
+SHORT = (
+    "Tell the user in a few lines: run `qah report {name}`, show the table it prints and its link, and ask for the "
+    "decision. Findings, check results and counts are in the report. Say in chat only what failed, what was skipped, "
+    "and what they have to decide."
+)
 _LISTS = (("Needs", "inputs"), ("Writes", "produces"))
 
 
@@ -213,5 +228,6 @@ def _what_next(reply: service.Reply, run: Run, looked_up: bool) -> str:
     if looked_up:
         return f"Then go back to the run: {_command(run, '')}".rstrip()
     if reply["kind"] == "gate":
-        return f"Waiting for: {', '.join(reply['unsigned'])}. Then run: {_command(run, '')}{settle}".rstrip()
+        wait = f"Waiting for: {', '.join(reply['unsigned'])}. Then run: {_command(run, '')}{settle}".rstrip()
+        return f"{wait}\n{SHORT.format(name=run.name)}"
     return f"When this step is done, run: {_command(run, '--done ' + reply['step']['id'])}{settle}"

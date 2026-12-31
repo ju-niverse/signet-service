@@ -6,6 +6,8 @@ Examples:
   qah init                                    # set up the project in this folder
   qah start PROJ-123                          # the first card of the pipeline
   qah next --done 1.rules                     # the card after it
+  qah epic start PROJ-10 --stories PROJ-1 PROJ-2   # several stories together
+  qah report PROJ-10                          # where they stand, as a table and a page
   qah check <name> <story-folder>
   qah check --list <name> <story-folder>      # show what would be sent, send nothing
   qah render workbook sprint.xlsx --sprint "Sprint 1" --story <story-folder> --write
@@ -24,9 +26,10 @@ import re
 import subprocess
 import sys
 from pathlib import Path
+from typing import Any
 from urllib.parse import quote, urlencode
 
-from qah import __version__, doctor, guard, project, run, service, setup, signin
+from qah import __version__, doctor, epic, epic_file, guard, project, report, run, service, setup, signin
 from qah.errors import QahError, printable, printable_lines
 
 INTERRUPTED = 130
@@ -103,6 +106,32 @@ def _next(args: argparse.Namespace) -> int:
     return 0
 
 
+def _epic(args: argparse.Namespace) -> int:
+    root = Path.cwd()
+    if args.action == "start":
+        print(epic.start(root, args.epic, args.stories, args.scope))
+        return 0
+    current = epic_file.load(root, args.epic)
+    if args.action == "next":
+        print(epic.proceed(root, current, done=args.done, advance=args.advance))
+    elif args.action == "hold":
+        print(epic.hold(root, current, args.story, args.why))
+    elif args.action == "resume":
+        print(epic.resume(root, current, args.story))
+    elif args.action == "note":
+        print(epic.note(root, current, args.story, args.text))
+    else:
+        lines, complete = epic.sign_off(root, current, args.leave_out, args.source)
+        print(lines)
+        return 0 if complete else 1
+    return 0
+
+
+def _report(args: argparse.Namespace) -> int:
+    print(report.make(Path.cwd(), args.name))
+    return 0
+
+
 def _gate(args: argparse.Namespace) -> int:
     root = Path.cwd()
     if args.hook:
@@ -163,6 +192,33 @@ def _revoke(args: argparse.Namespace) -> int:
     return 0
 
 
+def _epic_parser(commands: Any) -> None:
+    group = commands.add_parser("epic", help="work through several stories of one epic together")
+    actions = group.add_subparsers(required=True, metavar="action", dest="action")
+    texts = {
+        "start": "start stages 1 to 3 for the stories of an epic",
+        "next": "the current card for every story, or the one after it",
+        "hold": "leave a story behind that cannot go on",
+        "resume": "take a held story along again",
+        "note": "keep a remark about a story for the report",
+        "sign-off": "record the user's sign-off in each story",
+    }
+    made = {name: actions.add_parser(name, help=text) for name, text in texts.items()}
+    for action in made.values():
+        action.add_argument("epic", help="the epic's key, such as PROJ-10")
+        action.set_defaults(run=_epic)
+    made["start"].add_argument("--stories", nargs="+", required=True, metavar="TICKET")
+    made["start"].add_argument("--scope", metavar="FOLDER", help="the folder in .qa-kb/ that holds the config.yaml")
+    made["next"].add_argument("--done", metavar="STEP", help="the step just finished for every story not on hold")
+    made["next"].add_argument("--advance", action="store_true", help="the user said to go on to the next stage")
+    for name in ("hold", "resume", "note"):
+        made[name].add_argument("story", help="the story's key")
+    made["hold"].add_argument("--why", required=True, metavar="REASON")
+    made["note"].add_argument("text")
+    made["sign-off"].add_argument("--except", dest="leave_out", nargs="+", default=[], metavar="TICKET")
+    made["sign-off"].add_argument("--source", required=True, help="where the user said so: in-chat:YYYY-MM-DD")
+
+
 def _parser() -> argparse.ArgumentParser:
     parser = argparse.ArgumentParser(prog="qah", description="Client for the signet service.")
     parser.add_argument("--version", action="version", version=f"qah {__version__}")
@@ -190,6 +246,10 @@ def _parser() -> argparse.ArgumentParser:
     proceed.add_argument("--advance", action="store_true", help="the user said to go on to the next stage")
     proceed.add_argument("--step", metavar="STEP", help="show one card of this stage without moving on")
     proceed.set_defaults(run=_next)
+    _epic_parser(commands)
+    shown = commands.add_parser("report", help="a short table and a page of where the work stands; nothing is sent")
+    shown.add_argument("name", help="an epic or a story that was started")
+    shown.set_defaults(run=_report)
     gate = commands.add_parser("gate", help="may these files be written, by the project's policy")
     gate.add_argument("paths", nargs="*", metavar="FILE")
     gate.add_argument("--hook", action="store_true", help="read one tool call from Claude Code on standard input")

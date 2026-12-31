@@ -54,6 +54,8 @@ qah doctor                              # is everything working, and if not, wha
 qah init                                # set up the project in this folder, once
 qah start PROJ-123                      # the first step for a ticket
 qah next                                # the current step again, or where the run stands
+qah epic start PROJ-10 --stories PROJ-1 PROJ-2   # stages 1 to 3 for several stories together
+qah report PROJ-10                      # where they stand: a short table, and a page to open
 qah check <name> <story-folder>         # send files to a check and print its result
 qah check --list <name> <story-folder>  # show what would be sent, and send nothing
 qah render workbook sprint.xlsx --sprint "Sprint 1" --story <story-folder> --write
@@ -73,6 +75,16 @@ It has one tool so far, which shows the version of the service. The pipeline run
 
 The operator manages access with `qah admin users`, `qah admin allow <username>` and
 `qah admin revoke <username>`.
+
+## A whole epic
+
+Ask Claude Code for QA on an epic. It lists the stories, you confirm them, and stages 1 and 2 run for all of them without
+stopping. Then you get one table, and can answer "sign off all except PROJ-3". Each story still gets its own sign-off.
+Stage 3 gathers the open questions of all the stories into one message per person. Requirements and test cases go one
+story at a time, because each needs reading.
+
+`qah report` writes a page to `.qa-kb/reports/` with every story, its stage, open points, questions and links to its
+files. It is made on your computer from your files and is never sent.
 
 ## The write guard
 
@@ -111,7 +123,7 @@ keeps none of it. When you name the whole project, `.gitignore`, the ESLint sett
 **The write guard** sends the name of the file about to be written, and the project's settings and change requests.
 For a file in `.qa-kb/` it sends the current text as well, because a signed-off file is recognised by its status line.
 
-**`qah tool`** runs on your computer and sends nothing. The tools for a test run are among them: checking its evidence,
+**`qah report`** and **`qah tool`** run on your computer and send nothing. The tools for a test run are among them: checking its evidence,
 packing it for a reviewer, and reading the test runner's report.
 
 **`qah render`** also sends the values in the workbook you name, as text. The `.xlsx` itself is read and written

@@ -1,7 +1,7 @@
 {
   "name": "siignet",
   "description": "Runs the signet QA pipeline one step at a time, from a ticket to signed-off work, through the qah command.",
-  "version": "0.8.0",
+  "version": "0.9.0",
   "author": { "name": "Jun" },
   "license": "MIT",
   "repository": "https://github.com/ju-niverse/signet-service"

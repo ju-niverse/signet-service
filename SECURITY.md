@@ -31,7 +31,7 @@ The commitments above are about access and storage. They don't mean the service 
 - **Some checks take the whole `.qa-kb/` folder.** That includes the saved copy of each ticket and its comments,
   and the names and account ids of its assignee and reporter.
 - **`qah start` and `qah next`** send file names and sign-off status, not what the files say.
-- **`qah init` and `qah tool`** send nothing from your project.
+- **`qah init`, `qah report` and `qah tool`** send nothing from your project.
 
 To see what a check would send, without sending it: `qah check --list <name> <folder>`. If your company does not allow
 ticket text to leave its systems, do not use the hosted service for that project.

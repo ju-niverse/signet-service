@@ -23,7 +23,7 @@ NO_JIRA = "none"
 # Folders of the knowledge base itself, so a product cannot take one of these names.
 TAKEN = frozenset({"tickets", "change-requests", "metrics", "traces", "domain", "sources"})
 # Evidence can hold a saved sign-in, and a run belongs to one person's computer.
-IGNORED = "evidence/\n.qa-runs/\n"
+IGNORED = "evidence/\n.qa-runs/\nreports/\n"
 
 
 def _product(text: str) -> str | None:
