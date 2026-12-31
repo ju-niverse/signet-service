@@ -12,7 +12,12 @@ from urllib.parse import quote
 if TYPE_CHECKING:
     from qah.report import Asked, Story
 
-MARKS = {"signed": ("\u2713", "signed off"), "draft": ("\u25d0", "draft"), "todo": ("\u00b7", "not started")}
+MARKS = {
+    "signed": ("\u2713", "signed off"),
+    "written": ("\u2713", "written"),
+    "draft": ("\u25d0", "draft"),
+    "todo": ("\u00b7", "not started"),
+}
 UP = "../../"  # from .qa-kb/reports/ to the project's top folder
 
 STYLE = """
@@ -38,7 +43,7 @@ th,td{text-align:left;vertical-align:top;padding:8px 12px 8px 0;border-bottom:1p
 th{color:var(--muted);font-weight:500}td.stage,th.stage{text-align:center;padding-inline:6px}
 .key{white-space:nowrap;font-weight:600}.key a{color:inherit}
 .mark{display:inline-block;min-width:26px;padding:1px 6px;border-radius:6px;color:var(--muted)}
-.signed{background:var(--ok-soft);color:var(--ok)}.draft{background:var(--accent-soft);color:var(--accent)}
+.signed,.written{background:var(--ok-soft);color:var(--ok)}.draft{background:var(--accent-soft);color:var(--accent)}
 .stopped{background:var(--bad-soft);color:var(--bad)}
 .legend{display:flex;flex-wrap:wrap;gap:4px 16px;margin-top:8px}
 details{border-bottom:1px solid var(--rule);padding:12px 0}summary{cursor:pointer;font-weight:600}

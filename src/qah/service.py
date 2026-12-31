@@ -5,6 +5,7 @@ from __future__ import annotations
 import json
 import os
 import re
+import sys
 import time
 import urllib.error
 import urllib.request
@@ -20,6 +21,9 @@ TIMEOUT_SECONDS = 20.0
 EXPIRY_MARGIN_SECONDS = 30
 MAX_REPLY_BYTES = 8 * 1024 * 1024
 UNAUTHORIZED = 401
+TOO_MANY_REQUESTS = 429
+# The service counts requests per minute, so these add up to just over one.
+BUSY_PAUSES_SECONDS = (5, 10, 20, 30)
 LOOPBACK = {"localhost", "127.0.0.1"}
 ADDRESS_RE = re.compile(r"https?://[A-Za-z0-9.-]+(?::[0-9]{1,5})?")
 NO_ADDRESS = "no service address is set; run: qah login --service https://<address>"
@@ -157,15 +161,27 @@ class Session:
         return renewed
 
 
+def _patiently(session: Session, path: str, body: object) -> tuple[int, Reply]:
+    """One request, repeated while the service says that it had too many. An epic asks once per story."""
+    status, reply = send(session.address, path, token=session.access_token, body=body)
+    for pause in BUSY_PAUSES_SECONDS:
+        if status != TOO_MANY_REQUESTS:
+            break
+        print(f"the service is busy; trying again in {pause} seconds", file=sys.stderr)
+        time.sleep(pause)
+        status, reply = send(session.address, path, token=session.access_token, body=body)
+    return status, reply
+
+
 def call(path: str, body: object = None) -> Reply:
     """A signed request to the current service, renewing the session when it has to."""
     session = Session.load(current_address())
     if session.expires_at - EXPIRY_MARGIN_SECONDS < time.time():
         session = session.refreshed()
-    status, reply = send(session.address, path, token=session.access_token, body=body)
+    status, reply = _patiently(session, path, body)
     if status == UNAUTHORIZED:
         session = session.refreshed()
-        status, reply = send(session.address, path, token=session.access_token, body=body)
+        status, reply = _patiently(session, path, body)
     if not is_ok(status):
         raise QahError(explain(status, reply))
     return reply

@@ -15,6 +15,7 @@ class FakeService:
     def __init__(self) -> None:
         self.requests: list[tuple[str, str, dict[str, str], str]] = []
         self.replies: dict[str, tuple[int, dict[str, Any]]] = {}
+        self.queued: dict[str, list[tuple[int, dict[str, Any]]]] = {}  # answered once each, before `replies`
         self.redirect_to: str | None = None
         self.challenge = ""
         self.valid_access = "access-1"
@@ -53,6 +54,8 @@ class FakeService:
         http.wfile.write(raw)
 
     def answer(self, http: BaseHTTPRequestHandler, body: str) -> tuple[int, dict[str, Any]]:
+        if self.queued.get(http.path):
+            return self.queued[http.path].pop(0)
         if http.path in self.replies:
             return self.replies[http.path]
         if http.path == "/oauth/register":

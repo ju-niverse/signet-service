@@ -183,7 +183,13 @@ def _command(run: Run, rest: str) -> str:
 
 
 def _signed(reply: service.Reply, run: Run) -> str:
-    done = f"Stage {reply['stage']} ({printable(reply['name'])}) is signed off."
+    stage = f"Stage {reply['stage']} ({printable(reply['name'])})"
+    if reply.get("signed_by_user") is False:
+        return (
+            f"{stage} has written its results, and nobody has signed them. Stop here. Show the user the report, "
+            "and ask for their decision."
+        )
+    done = f"{stage} is signed off."
     following = reply.get("next")
     if not following:
         return f"{done} It is the last stage the service has so far. Stop here and tell the user."

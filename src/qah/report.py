@@ -21,7 +21,7 @@ STAGES = (
     ("Execution", ("test-execution-log.md",)),
     ("Results", ("metrics.md",)),
 )
-SIGNED, DRAFT, TODO = "signed", "draft", "todo"
+SIGNED, WRITTEN, DRAFT, TODO = "signed", "written", "draft", "todo"
 TITLE_RE = re.compile(r"^(?:title|summary):[ \t]*[\"']?(.+?)[\"']?[ \t]*$", re.M)
 BLOCK_RE = re.compile(r"^(?=## Q-)", re.M)
 PART_RE = re.compile(r"^(?=### Q\d)", re.M)
@@ -67,7 +67,11 @@ class Story:
     def stage(self) -> int:
         """The stage it is in: the last with a draft, or else the first that is not signed off."""
         drafts = [n for n, state in enumerate(self.stages, 1) if state == DRAFT]
-        return max(drafts) if drafts else next((n for n, s in enumerate(self.stages, 1) if s != SIGNED), len(STAGES))
+        return (
+            max(drafts)
+            if drafts
+            else next((n for n, s in enumerate(self.stages, 1) if s not in (SIGNED, WRITTEN)), len(STAGES))
+        )
 
     def needs(self) -> list[str]:
         """What only the user can do, most pressing first."""
@@ -96,8 +100,10 @@ def _text(path: Path) -> str:
 
 
 def _state(names: tuple[str, ...], found: dict[str, str]) -> str:
-    # The results file has no sign-off: being there finishes the stage.
-    if all(found.get(name) == "signed-off" or (name == "metrics.md" and name in found) for name in names):
+    # The results file has no sign-off: being there finishes the stage, and nobody signed it.
+    if names == ("metrics.md",) and "metrics.md" in found:
+        return WRITTEN
+    if all(found.get(name) == "signed-off" for name in names):
         return SIGNED
     return DRAFT if any(name in found for name in names) else TODO
 

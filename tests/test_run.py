@@ -5,6 +5,7 @@ import re
 import subprocess
 import sys
 from pathlib import Path
+from unittest import mock
 
 from test_check import STORY, CheckCase
 from test_qah import ServiceCase
@@ -55,6 +56,30 @@ class RunTests(CheckCase):
         self.assertIn("qah next --run proj-1 --done 1.rules --story", out)
         self.assertIn("Only if the user asks for it: qah next --run proj-1 --step 1.publish", out)
         self.assertNotIn("\x1b", out)
+
+    def test_a_stage_nobody_signs_is_not_called_signed_off(self) -> None:
+        self.begin()
+        done = {"kind": "signed", "playbook": "0.1.0", "stage": 7, "name": "Digest", "next": None}
+        self.answer({**done, "signed_by_user": False})
+        out = self.run_qah("next")[1]
+        self.assertNotIn("signed off", out)
+        self.assertIn("nobody has signed", out)
+        self.answer(done)  # a service that does not say
+        self.assertIn("is signed off", self.run_qah("next")[1])
+
+    def test_a_busy_service_is_asked_again(self) -> None:
+        self.begin()
+        busy = (429, {"code": "rate_limited", "message": "Too many requests."})
+        self.fake.queued["/v1/next"] = [busy, busy]
+        with mock.patch("qah.service.time.sleep") as pause:
+            status, out = self.run_qah("next")
+        self.assertEqual((status, pause.call_count), (0, 2), out)
+        self.fake.queued["/v1/next"] = [busy] * 20
+        with mock.patch("qah.service.time.sleep") as pause:
+            status, out = self.run_qah("next")
+        self.assertEqual(status, 2, out)
+        self.assertIn("Too many requests", out)
+        self.assertLessEqual(sum(call.args[0] for call in pause.call_args_list), 70)
 
     def test_only_names_and_statuses_are_sent(self) -> None:
         folder = self.root / STORY
