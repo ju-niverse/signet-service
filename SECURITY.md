@@ -28,7 +28,8 @@ The commitments above are about access and storage. They don't mean the service 
 
 - **`qah check`, `qah render` and the write guard** send the full text of the files they work on. Files such as
   requirements and test cases quote the ticket.
-- **Some checks take the whole `.qa-kb/` folder.** That includes the saved copy of each ticket and its comments.
+- **Some checks take the whole `.qa-kb/` folder.** That includes the saved copy of each ticket and its comments,
+  and the names and account ids of its assignee and reporter.
 - **`qah start` and `qah next`** send file names and sign-off status, not what the files say.
 - **`qah init` and `qah tool`** send nothing from your project.
 
