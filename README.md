@@ -5,26 +5,39 @@ GitHub account before you can sign in.
 
 ## Install
 
-Needs Python 3.10 or later and [pipx](https://pipx.pypa.io). On Linux it also needs `secret-tool`
+Needs macOS or Linux, Python 3.10 or later and [pipx](https://pipx.pypa.io). On Linux it also needs `secret-tool`
 (Debian and Ubuntu: `apt install libsecret-tools`) and an unlocked keyring.
 
 ```sh
-pipx install git+https://github.com/ju-niverse/siignet
+pipx install git+https://github.com/ju-niverse/signet-service
 ```
 
-To read Word, PDF and PowerPoint attachments, install `"siignet[attachments] @ git+https://github.com/ju-niverse/siignet"`
+To read Word, PDF and PowerPoint attachments, install `"siignet[attachments] @ git+https://github.com/ju-niverse/signet-service"`
 instead. Then add the skill to Claude Code:
 
 ```sh
-claude plugin marketplace add ju-niverse/siignet
+claude plugin marketplace add ju-niverse/signet-service
 claude plugin install siignet@siignet
 ```
 
 ## Use
 
 In Claude Code, from the project's top folder, ask for QA on a ticket or run `/siignet:qa PROJ-123`. The skill works
-through one step at a time and stops for your sign-off after each stage. There are
-seven stages, from a ticket to a completion report. Stage 6 runs the test cases, on your computer and with your access.
+through one step at a time and stops for your sign-off at the end of each of the first six stages. The next stage starts
+only when you say so.
+
+| Stage | What it does |
+| --- | --- |
+| 1. Spec ingest | Saves a word-for-word copy of the ticket in your project |
+| 2. Knowledge base and claims | Lists what the ticket states and what it leaves open |
+| 3. Clarification | Turns each open point into a cited answer, or a question for a named person |
+| 4. Requirements | Brings everything signed off so far into one set of requirements |
+| 5. Test cases | Scores the risks, then writes the test cases |
+| 6. Execution | Runs the test cases on your computer, with your access, and saves the evidence |
+| 7. Digest | Sorts the failures, drafts the bugs and writes the completion report. There is nothing to sign off |
+
+The ticket is read from Jira by Claude Code, through its Atlassian connector, and a bug is filed there only after you confirm
+that one. Browser tests use its Playwright plugin. The service has no connection to either.
 
 The project needs a `.qa-kb/` folder with its settings. `qah init` creates it from four answers: a short product
 name, the Jira project key, the project name and the Jira site. It never changes a `.qa-kb/` that is already there.
@@ -32,7 +45,7 @@ name, the Jira project key, the project name and the Jira site. It never changes
 The same commands work by hand:
 
 ```sh
-qah login --service https://<address>   # the operator gives you the address
+qah login --service https://signet.nauht.workers.dev
 qah doctor                              # is everything working, and if not, what to run
 qah init                                # set up the project in this folder, once
 qah start PROJ-123                      # the first step for a ticket
@@ -49,8 +62,10 @@ Run both commands from the project's top folder. Exit codes: 0 clean, 1 findings
 To use the service from Claude Code as an MCP server:
 
 ```sh
-claude mcp add --transport http signet https://<address>/mcp
+claude mcp add --transport http signet https://signet.nauht.workers.dev/mcp
 ```
+
+It has one tool so far, which shows the version of the service. The pipeline runs through `qah`.
 
 The operator manages access with `qah admin users`, `qah admin allow <username>` and
 `qah admin revoke <username>`.
@@ -71,8 +86,13 @@ deleting that folder turns the guard off.
   still be able to ask the keychain for it.
 - `~/.config/qah/config.json` holds the service address and nothing else.
 - Signing in shares your public GitHub profile with the service. It asks GitHub for no other access.
+- The service keeps your GitHub user ID and username, the date you were added, and the records that keep you signed in. It
+  keeps none of your project's files, and writes no logs of requests.
 
 ## What is sent
+
+The service never connects to your Jira, and `qah` never asks for a Jira password or token. Checks do receive text from
+your project, which can include the ticket. [SECURITY.md](SECURITY.md) has the full commitment.
 
 **`qah init`** sends nothing about your project. It fetches blank settings files and fills in your answers here.
 
@@ -81,7 +101,7 @@ story folder. They never send what a file says. The run is kept in `.qa-kb/.qa-r
 
 **`qah check`** sends the text files you name, plus the settings and change requests in `.qa-kb/`. It also names
 the paths those settings mention, so a check can tell whether they exist. The service runs the check in memory and
-keeps nothing. When you name the whole project, `.gitignore`, the ESLint settings and
+keeps none of it. When you name the whole project, `.gitignore`, the ESLint settings and
 `.github/workflows/` go too.
 
 **The write guard** sends the name of the file about to be written, and the project's settings and change requests.
