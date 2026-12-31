@@ -12,9 +12,15 @@
 
 ## How a ticket is read
 
-Claude reads the ticket on your computer, through the Atlassian connection you set up in Claude, with your own access.
+There are two ways, and the user picks.
+
+**With Jira connected to Claude.** Claude reads the ticket on your computer, through the Atlassian connection you set up in Claude, with your own access.
 Claude then saves it in your project's `.qa-kb/` folder. You make that connection with Atlassian and Anthropic, and their
 terms cover what they receive. The service and `qah` take no part in it.
+
+**With no Jira connection at all.** You export, save or paste the ticket, and `qah tool ticket-intake` reads it on your
+computer. The copy it keeps, under `tickets/<KEY>/supplied/`, is never sent to the service. Claude still reads the text,
+and the files written from it quote the ticket, so the next section applies to them.
 
 ## What the service does see
 

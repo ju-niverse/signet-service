@@ -4,32 +4,28 @@
 from __future__ import annotations
 import argparse
 import importlib.util
+import re
 import subprocess
 import sys
 from pathlib import Path
 from _common import write_text_atomic
 
 SPREADSHEET = {".xlsx", ".xlsm", ".xls"}
-MARKITDOWN = {".docx", ".pdf", ".pptx", ".doc", ".ppt", ".html", ".htm", ".epub"}
+MARKITDOWN = {".docx", ".pdf", ".pptx", ".html", ".htm", ".epub"}
 PLAIN = {".csv", ".md", ".txt", ".json", ".xml"}
 MARKITDOWN_DEPS = {
     ".docx": "mammoth",
-    ".doc": "mammoth",
     ".pdf": "pdfminer",
     ".pptx": "pptx",
-    ".ppt": "pptx",
     ".xlsx": "openpyxl",
     ".epub": "bs4",
     ".html": "bs4",
     ".htm": "bs4",
 }
-MARKITDOWN_EXTRAS = {
-    "mammoth": "markitdown[docx]",
-    "pdfminer": "markitdown[pdf]",
-    "pptx": "markitdown[pptx]",
-    "openpyxl": "markitdown[xlsx]",
-    "bs4": "markitdown[all]",
-}
+INSTALL = "pipx inject siignet 'markitdown[docx,pdf,pptx]==0.1.7'"
+OLD_OFFICE = {".doc": ".docx", ".ppt": ".pptx"}
+HTML_HEAD_RE = re.compile(b"\\s*(?:<\\?xml[^>]*>\\s*)?(?:<!--.*?-->\\s*)*<(?:!doctype html|html)\\b", re.I | re.S)
+HEAD_BYTES = 4096
 VENV_CANDIDATES = (".venv/bin/python", "venv/bin/python")
 PROJECT_MARKERS = (".git", ".qa-kb", "pyproject.toml")
 
@@ -97,17 +93,32 @@ def read_spreadsheet(path: Path, extra: list[str]) -> tuple[int, str]:
     return (proc.returncode, proc.stdout or proc.stderr)
 
 
+def format_of(path: Path) -> str:
+    """The extension, except that Jira's "Export Word" writes HTML and names it `.doc`."""
+    suffix = path.suffix.lower()
+    if suffix != ".doc":
+        return suffix
+    with path.open("rb") as file:
+        head = file.read(HEAD_BYTES).removeprefix(b"\xef\xbb\xbf")
+    return ".html" if HTML_HEAD_RE.match(head) else suffix
+
+
 def read_markitdown(path: Path) -> tuple[int, str]:
-    exe, dep = find_python_for(path.suffix)
+    kind = format_of(path)
+    if kind in OLD_OFFICE:
+        return (
+            1,
+            f"error: {path.name} is in the old {kind} format, which nothing here reads.\n       Ask for it saved as {OLD_OFFICE[kind]} or PDF.",
+        )
+    exe, dep = find_python_for(kind)
     if not exe:
-        extra = MARKITDOWN_EXTRAS.get(dep or "", "markitdown[all]")
         need = f"markitdown + {dep}" if dep else "markitdown"
         return (
             1,
-            f"error: {path.suffix} needs {need}, not importable from {sys.executable} or a local venv.\n       install:  pip install '{extra}'\n       or ask the QA running the pipeline to paste the content as Markdown. That is a normal request, not a failure.",
+            f"error: {kind} needs {need}, not importable from {sys.executable} or a local venv.\n       install:  {INSTALL}\n       or ask the QA running the pipeline to paste the content as Markdown. That is a normal request, not a failure.",
         )
-    code = "import sys\nfrom markitdown import MarkItDown\nprint(MarkItDown().convert(sys.argv[1]).text_content)\n"
-    proc = subprocess.run([exe, "-c", code, str(path)], capture_output=True, text=True)
+    code = "import sys\nfrom markitdown import MarkItDown\nsys.stdout.reconfigure(encoding='utf-8')\nwith open(sys.argv[1], 'rb') as file:\n    print(MarkItDown().convert_stream(file, file_extension=sys.argv[2]).text_content)\n"
+    proc = subprocess.run([exe, "-c", code, str(path), kind], capture_output=True, text=True, encoding="utf-8")
     if proc.returncode != 0:
         err = (proc.stderr or "").strip()
         detail = "\n".join((f"       {ln}" for ln in err.splitlines()[-12:])) or "       (no stderr)"
@@ -127,9 +138,9 @@ def main() -> int:
         print(f"  spreadsheets (.xlsx/.xlsm/.xls) : {('xlsx_read.py' if xr else 'UNAVAILABLE')}")
         missing = False
         for label, ext in (
-            ("documents (.docx/.doc)", ".docx"),
+            ("documents (.docx)", ".docx"),
             ("PDF (.pdf)", ".pdf"),
-            ("slides (.pptx/.ppt)", ".pptx"),
+            ("slides (.pptx)", ".pptx"),
             ("web (.html/.epub)", ".html"),
         ):
             exe, dep = find_python_for(ext)
@@ -137,9 +148,7 @@ def main() -> int:
                 print(f"  {label:<31} : {exe}  [{dep} present]")
             else:
                 missing = True
-                print(
-                    f"  {label:<31} : UNAVAILABLE, run pip install '{MARKITDOWN_EXTRAS.get(dep or '', 'markitdown[all]')}'"
-                )
+                print(f"  {label:<31} : UNAVAILABLE, run {INSTALL}")
         print("  plain (.csv/.md/.txt)           : always")
         if missing:
             print(
@@ -162,7 +171,7 @@ def main() -> int:
     elif suffix in PLAIN:
         code, text = (0, path.read_text(encoding="utf-8", errors="replace"))
     else:
-        if suffix not in MARKITDOWN:
+        if suffix not in MARKITDOWN | OLD_OFFICE.keys():
             print(f"note: {suffix or 'no extension'} is not a known type, trying markitdown", file=sys.stderr)
         code, text = read_markitdown(path)
     if code != 0:

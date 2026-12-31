@@ -43,9 +43,15 @@ SETTING_PATH_RE = re.compile(r"[\w.@-][\w./@-]*")
 MAX_BYTES = 7_500_000
 
 
+def is_supplied_ticket(path: PurePosixPath) -> bool:
+    """What `qah tool ticket-intake` saves: the user's own copy of a ticket, which stays here."""
+    folders = [part.lower() for part in path.parts[:-1]]
+    return folders[:1] == [KB] and "tickets" in folders and "supplied" in folders
+
+
 def may_write(path: PurePosixPath) -> bool:
     """What a check may write back. Everything here may also be sent."""
-    if path.is_absolute() or not path.parts or ".." in path.parts:
+    if path.is_absolute() or not path.parts or ".." in path.parts or is_supplied_ticket(path):
         return False
     hidden = any(part.startswith(".") and part != KB for part in path.parts)
     skipped = hidden or not SKIPPED_FOLDERS.isdisjoint(path.parts[:-1])

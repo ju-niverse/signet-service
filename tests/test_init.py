@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import os
+import shutil
 from unittest import mock
 
 from test_check import CheckCase
@@ -45,6 +46,18 @@ class InitTests(CheckCase):
         self.assertIn("evidence/", (kb / ".gitignore").read_text(encoding="utf-8"))
         self.assertIn("qah start PROJ-", out)
         self.assertNotRegex(str([(path, body) for _, path, _, body in self.fake.requests]), r"(?i)acme|proj-|portal")
+
+    def test_a_project_without_jira_is_set_up_and_told_what_to_do(self) -> None:
+        for word in ("none", "None"):
+            status, out = self.run_qah("init", *ANSWERS[:-1], word)
+            self.assertEqual(status, 0, out)
+            settings = (self.fresh / ".qa-kb/portal/config.yaml").read_text(encoding="utf-8")
+            self.assertIn("host: null #", settings)
+            self.assertIn('key: "PROJ"', settings)
+            self.assertNotIn("REPLACE_ME", settings)
+            self.assertIn("no Jira connection", out)
+            self.assertIn("export", out)
+            shutil.rmtree(self.fresh / ".qa-kb")
 
     def test_a_project_that_is_set_up_is_left_alone(self) -> None:
         os.chdir(self.root)

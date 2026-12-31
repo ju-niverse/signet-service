@@ -14,7 +14,7 @@ dependencies = ["openpyxl>=3.1.5,<3.2"]
 dynamic = ["version"]
 
 [project.optional-dependencies]
-# Reading Word, PDF and PowerPoint attachments, and saved ticket HTML.
+# Reading Word, PDF and PowerPoint attachments, saved ticket HTML, and a ticket exported as XML.
 attachments = ["markitdown[docx,pdf,pptx]==0.1.7"]
 
 [project.scripts]

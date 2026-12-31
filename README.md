@@ -37,10 +37,14 @@ only when you say so.
 | 7. Digest | Sorts the failures, drafts the bugs and writes the completion report. There is nothing to sign off |
 
 The ticket is read from Jira by Claude Code, through its Atlassian connector, and a bug is filed there only after you confirm
-that one. Browser tests use its Playwright plugin. The service has no connection to either.
+that one. Without that connector you supply the ticket and file the bugs yourself. Browser tests use its Playwright plugin. The service has no connection to either.
 
 The project needs a `.qa-kb/` folder with its settings. `qah init` creates it from four answers: a short product
 name, the Jira project key, the project name and the Jira site. It never changes a `.qa-kb/` that is already there.
+
+If Jira may not be connected, answer `none` for the site. You then supply each ticket yourself: Jira's XML or Word
+export, a PDF or saved page, a text file, or pasted text. Every form but text needs the `attachments` install above.
+Comments and attachments have to be supplied too, and a later change to the ticket is not noticed.
 
 The same commands work by hand:
 

@@ -19,6 +19,7 @@ from qah.errors import QahError
 
 KB = ".qa-kb"
 PLACEHOLDER = "REPLACE_ME"
+NO_JIRA = "none"
 # Folders of the knowledge base itself, so a product cannot take one of these names.
 TAKEN = frozenset({"tickets", "change-requests", "metrics", "traces", "domain", "sources"})
 # Evidence can hold a saved sign-in, and a run belongs to one person's computer.
@@ -38,6 +39,8 @@ def _name(text: str) -> str | None:
 
 
 def _host(text: str) -> str | None:
+    if text.lower() == NO_JIRA:
+        return NO_JIRA
     try:
         host = urlsplit(text if "://" in text else f"https://{text}").hostname or ""
     except ValueError:
@@ -58,7 +61,13 @@ QUESTIONS = (
     Question("product", "Short name of the product under test, used as a folder name", "portal", _product),
     Question("key", "Jira project key", "PROJ", _key, ("REPLACE_ME_PROJECT_KEY",)),
     Question("name", "Project name, for report headers", "Acme Health", _name, ("REPLACE_ME_PROJECT_NAME",)),
-    Question("jira", "Jira site", "acme.atlassian.net", _host, ("REPLACE_ME_SITE.atlassian.net",)),
+    Question(
+        "jira",
+        f"Jira site, or {NO_JIRA} if Jira may not be connected",
+        "acme.atlassian.net",
+        _host,
+        ("REPLACE_ME_SITE.atlassian.net",),
+    ),
 )
 
 
@@ -88,11 +97,22 @@ def _answers(given: dict[str, str | None]) -> dict[str, str]:
 def _filled(name: str, answers: dict[str, str]) -> str:
     text = str(service.call(f"/v1/template/project/{name}.yaml")["text"])
     for question in QUESTIONS:
+        answer = answers[question.option]
+        value = "null" if (question.option, answer) == ("jira", NO_JIRA) else f'"{answer}"'
         for token in question.fills:
-            text = text.replace(token, f'"{answers[question.option]}"')
+            text = text.replace(token, value)
     if PLACEHOLDER in text:
         raise QahError("the service needs an answer this version does not ask for; run: pipx upgrade siignet")
     return text
+
+
+def _how_tickets_are_read(answers: dict[str, str]) -> str:
+    if answers["jira"] != NO_JIRA:
+        return ""
+    return (
+        "This project has no Jira connection, so you supply each ticket: export it from Jira as XML or Word, "
+        "save the page, or paste its text when stage 1 asks. No Jira account is needed here.\n"
+    )
 
 
 def init(root: Path, given: dict[str, str | None]) -> str:
@@ -125,5 +145,6 @@ def init(root: Path, given: dict[str, str | None]) -> str:
         f"Set up {kb} with {', '.join(files)}.\n"
         f"Acceptance criteria are read from the ticket's description. If this project keeps them in another field, "
         f"change acceptance_criteria_field in {KB}/{config}.\n"
+        f"{_how_tickets_are_read(answers)}"
         f"Next, run: qah start {answers['key']}-<number>"
     )

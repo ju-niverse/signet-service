@@ -1,10 +1,11 @@
 # Written by signet's export_tools.py. Do not edit here.
-"""Convert a saved `getJiraIssue` MCP tool-result file (with HTML-format fields) into verbatim Markdown (comments, description, or both) and emit a small metadata summary (parent, labels, components, priority, links, attachments, comment count). Uses Microsoft `markitdown` for HTML → Markdown so we don't hand-roll an Atlassian Document Format walker."""
+"""Convert a saved `getJiraIssue` MCP tool-result file into verbatim Markdown (comments, description, or both) and emit a small metadata summary (parent, labels, components, priority, links, attachments, comment count). Uses Microsoft `markitdown` for HTML → Markdown so we don't hand-roll an Atlassian Document Format walker."""
 
 from __future__ import annotations
 import argparse
 import io
 import json
+import re
 import sys
 from pathlib import Path
 from typing import Any
@@ -13,9 +14,16 @@ from _common import write_json_atomic, write_text_atomic
 try:
     from markitdown import MarkItDown
 except ImportError:
-    print("error: markitdown not installed. Run:\n  pipx inject siignet 'markitdown[html]'", file=sys.stderr)
+    print(
+        "error: markitdown not installed. Run:\n  pipx inject siignet 'markitdown[docx,pdf,pptx]==0.1.7'",
+        file=sys.stderr,
+    )
     raise SystemExit(3) from None
 _MD = MarkItDown()
+FORMAT_KEY = "appliedContentFormat"
+HTML_START_RE = re.compile(
+    "\\s*<(?:p|div|span|h[1-6]|ul|ol|table|blockquote|pre|hr|br|img|a|b|i|em|strong|tt|del|ins)\\b", re.I
+)
 
 
 def html_to_md(html: str) -> str:
@@ -25,6 +33,18 @@ def html_to_md(html: str) -> str:
     stream = io.BytesIO(html.encode("utf-8"))
     result = _MD.convert_stream(stream, file_extension=".html")
     return str(result.text_content).strip()
+
+
+def is_html(payload: dict[str, Any], body: str) -> bool:
+    """One response can mix the two: Markdown, with HTML for the bodies it cannot express."""
+    return payload.get(FORMAT_KEY) == "html" or bool(HTML_START_RE.match(body))
+
+
+def body_to_md(payload: dict[str, Any], body: object) -> str:
+    """Markdown stays as returned: read as HTML, its lists and line breaks would be lost."""
+    if not isinstance(body, str):
+        return ""
+    return html_to_md(body) if is_html(payload, body) else body
 
 
 def _first_node(payload: dict[str, Any]) -> dict[str, Any]:
@@ -41,13 +61,16 @@ def render_comments(payload: dict[str, Any], key: str) -> str:
     node = _first_node(payload)
     fields = node.get("fields") or {}
     comments_obj = fields.get("comment") or {}
-    comments = comments_obj.get("comments") or []
+    comments = comments_obj.get("comments")
+    if comments is None or (comments_obj.get("total") or 0) > len(comments):
+        raise ValueError(
+            f"the response carries {len(comments or [])} of the ticket's comments, not all of them. Page through listJiraIssueComments until `isLast`, and write each one down"
+        )
     out = [f"# {key}: Jira Comments (verbatim)\n", f"Total comments: {len(comments)}\n", "---\n"]
     for i, c in enumerate(comments, 1):
         author = (c.get("author") or {}).get("displayName") or "unknown"
         created = c.get("created", "")
-        body = c.get("body") or ""
-        body_md = html_to_md(body) if isinstance(body, str) else ""
+        body_md = body_to_md(payload, c.get("body") or "")
         out.append(f"\n## Comment {i} · {author} · {created}\n\n{body_md}\n\n---\n")
     return "".join(out)
 
@@ -56,7 +79,7 @@ def render_description(payload: dict[str, Any], key: str) -> str:
     node = _first_node(payload)
     fields = node.get("fields") or {}
     desc = fields.get("description") or ""
-    desc_md = html_to_md(desc) if isinstance(desc, str) else ""
+    desc_md = body_to_md(payload, desc)
     summary = fields.get("summary") or ""
     return f"# {key}: {summary}\n\n{desc_md}\n"
 
@@ -92,6 +115,7 @@ def build_summary(payload: dict[str, Any]) -> dict[str, Any]:
         "attachments": attachments,
         "comment_count": (f.get("comment") or {}).get("total") or len((f.get("comment") or {}).get("comments") or []),
         "updated": f.get("updated"),
+        "content_format": "html" if is_html(payload, str(f.get("description") or "")) else "markdown",
         "url": node.get("webUrl"),
     }
 

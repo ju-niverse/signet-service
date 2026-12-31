@@ -44,3 +44,6 @@ jobs:
       # Installed, not run from src/, so a missing dependency or module fails here.
       - run: pip install . && qah --version
       - run: python -m unittest discover -s tests
+      # The forms of a supplied ticket that need the optional reader; the run above skips them.
+      - if: matrix.python-version == '3.14'
+        run: pip install ".[attachments]" && python -m unittest discover -s tests -p "test_intake.py"
