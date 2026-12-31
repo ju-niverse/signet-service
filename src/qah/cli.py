@@ -3,6 +3,7 @@
 Examples:
   qah login --service https://<address>
   qah doctor
+  qah init                                    # set up the project in this folder
   qah start PROJ-123                          # the first card of the pipeline
   qah next --done 1.rules                     # the card after it
   qah check <name> <story-folder>
@@ -25,7 +26,7 @@ import sys
 from pathlib import Path
 from urllib.parse import quote, urlencode
 
-from qah import __version__, doctor, guard, project, run, service, signin
+from qah import __version__, doctor, guard, project, run, service, setup, signin
 from qah.errors import QahError, printable, printable_lines
 
 INTERRUPTED = 130
@@ -83,6 +84,11 @@ def _check(args: argparse.Namespace) -> int:
 
 def _render(args: argparse.Namespace) -> int:
     return _send(RENDERED_BY[args.kind], args, rendering=True)
+
+
+def _init(args: argparse.Namespace) -> int:
+    print(setup.init(Path.cwd(), {q.option: getattr(args, q.option) for q in setup.QUESTIONS}))
+    return 0
 
 
 def _start(args: argparse.Namespace) -> int:
@@ -169,6 +175,10 @@ def _parser() -> argparse.ArgumentParser:
     commands.add_parser("logout", help="end the session").set_defaults(run=_logout)
     commands.add_parser("doctor", help="check the setup and say how to fix it").set_defaults(run=_doctor)
 
+    fresh = commands.add_parser("init", help="set up the project in this folder")
+    for question in setup.QUESTIONS:
+        fresh.add_argument(f"--{question.option}", metavar="TEXT", help=f"{question.ask}, such as {question.example}")
+    fresh.set_defaults(run=_init)
     begin = commands.add_parser("start", help="start the pipeline on a ticket")
     begin.add_argument("ticket", help="a key such as PROJ-123, or its link")
     begin.add_argument("--story", metavar="FOLDER", help="pick up a story folder that already exists")

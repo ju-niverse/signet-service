@@ -26,11 +26,15 @@ In Claude Code, from the project's top folder, ask for QA on a ticket or run `/s
 through one step at a time and stops for your sign-off after each stage. There are
 seven stages, from a ticket to a completion report. Stage 6 runs the test cases, on your computer and with your access.
 
+The project needs a `.qa-kb/` folder with its settings. `qah init` creates it from four answers: a short product
+name, the Jira project key, the project name and the Jira site. It never changes a `.qa-kb/` that is already there.
+
 The same commands work by hand:
 
 ```sh
 qah login --service https://<address>   # the operator gives you the address
 qah doctor                              # is everything working, and if not, what to run
+qah init                                # set up the project in this folder, once
 qah start PROJ-123                      # the first step for a ticket
 qah next                                # the current step again, or where the run stands
 qah check <name> <story-folder>         # send files to a check and print its result
@@ -69,6 +73,8 @@ deleting that folder turns the guard off.
 - Signing in shares your public GitHub profile with the service. It asks GitHub for no other access.
 
 ## What is sent
+
+**`qah init`** sends nothing about your project. It fetches blank settings files and fills in your answers here.
 
 **`qah start`** and **`qah next`** send the step the run is at, and the name and sign-off status of each file in the
 story folder. They never send what a file says. The run is kept in `.qa-kb/.qa-runs/` in your project.

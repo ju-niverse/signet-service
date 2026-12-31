@@ -9,7 +9,8 @@ description: "Run the signet QA pipeline on a ticket through the `qah` command. 
 the next one.
 
 1. **Start.** Run `qah next` to continue a run, or `qah start <ticket>` for a new one. For a story folder that
-   already exists, add `--story <folder>`. Work from the project's top folder.
+   already exists, add `--story <folder>`. Work from the project's top folder. If it has no `.qa-kb/`, ask the
+   user for the answers `qah init --help` lists, then run `qah init` with them. Never guess one.
 2. **Do the card.** Only this card, with the tools it lists. Run the `qah` commands it names as they are written.
 3. **Go on.** Run the command at the end of the card. It records the step and prints the next card.
 4. **Stop at a gate.** Show the user what the card asks for, then wait. Record a sign-off, or use `--advance`,

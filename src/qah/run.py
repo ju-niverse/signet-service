@@ -110,7 +110,7 @@ def statuses(folder: Path) -> dict[str, str]:
 
 def start(root: Path, ticket: str, story: str | None) -> str:
     if not (root / KB).is_dir():
-        raise QahError(f"this folder has no {KB}/; run qah from the project's top folder")
+        raise QahError(f"this folder has no {KB}/; go to the project's top folder, or set this one up with: qah init")
     run = Run(_name_of(ticket), ticket, story=_story_path(root, story) if story else None)
     if (_folder(root) / f"{run.name}.json").exists():
         raise QahError(f"{run.name} is already started; run: qah next --run {run.name}")
