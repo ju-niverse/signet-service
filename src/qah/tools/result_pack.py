@@ -9,6 +9,7 @@ import re
 import sys
 from pathlib import Path
 from urllib.parse import parse_qsl, urlencode, urlsplit, urlunsplit
+import evidence_marks
 import execution_results
 from _common import copy_file_atomic, resolve_input, resolve_within, write_text_atomic
 
@@ -43,7 +44,7 @@ VERDICT_CLASS = {"pass": "v-pass", "fail": "v-fail", "blocked": "v-model", "not 
 def page_css() -> str:
     tokens = "\n".join((f"    --{k}: {v};" for k, v in PALETTE.items()))
     fams = "\n".join((f"    --{k}: {v};" for k, v in FAMILIES.items()))
-    return f":root {{\n{tokens}\n{fams}\n}}\n* {{ box-sizing: border-box; }}\nbody {{\n    margin: 0; padding: 2.5rem 1.5rem 5rem;\n    background: var(--void); color: var(--ink);\n    font-family: var(--f-body); line-height: 1.5;\n}}\nmain {{ max-width: 78rem; margin: 0 auto; }}\nh1 {{ font-size: 1.6rem; margin: 0 0 .4rem; letter-spacing: -.01em; }}\nh2 {{ font-size: 1.1rem; margin: 2.5rem 0 .75rem; color: var(--ink-soft); }}\n.sub {{ color: var(--ink-faint); margin: 0 0 2rem; font-size: .9rem; }}\n.counts {{ display: flex; flex-wrap: wrap; gap: .5rem; margin: 0 0 2rem; padding: 0; list-style: none; }}\n.counts li {{\n    background: var(--surface); border: 1px solid var(--rule);\n    border-radius: 6px; padding: .35rem .7rem; font-size: .85rem;\n}}\n.counts b {{ font-family: var(--f-mono); font-weight: 600; }}\n.scroll {{ overflow-x: auto; border: 1px solid var(--rule); border-radius: 8px; background: var(--paper); }}\ntable {{ border-collapse: collapse; width: 100%; font-size: .85rem; }}\nth, td {{ text-align: left; padding: .55rem .7rem; border-bottom: 1px solid var(--rule); vertical-align: top; }}\nth {{ background: var(--sunk); color: var(--ink-soft); font-weight: 600; white-space: nowrap; }}\ntbody tr:last-child td {{ border-bottom: 0; }}\ntd.tc {{ font-family: var(--f-mono); white-space: nowrap; }}\n.pill {{\n    display: inline-block; padding: .1rem .5rem; border-radius: 999px;\n    font-size: .75rem; font-weight: 600; color: var(--void); white-space: nowrap;\n}}\n.v-pass {{ background: var(--v-pass); }}\n.v-fail {{ background: var(--v-fail); }}\n.v-model {{ background: var(--v-model); }}\n.v-skip {{ background: var(--v-skip); }}\n.findings {{ border: 1px solid var(--v-fail); border-radius: 8px; padding: 1rem 1.25rem; background: var(--paper); }}\n.findings ul {{ margin: .5rem 0 0; padding-left: 1.1rem; }}\n.findings li {{ margin: .3rem 0; font-size: .88rem; }}\n.ok {{ color: var(--v-pass); }}\nfigure {{ margin: 0 0 1.25rem; }}\nfigure img {{\n    max-width: 100%; height: auto; display: block;\n    border: 1px solid var(--rule-firm); border-radius: 6px; background: var(--sunk);\n}}\nfigcaption {{ color: var(--ink-faint); font-size: .8rem; margin-top: .4rem; font-family: var(--f-mono); }}\ndetails {{ border: 1px solid var(--rule); border-radius: 8px; background: var(--paper); margin: 0 0 .6rem; }}\nsummary {{ cursor: pointer; padding: .7rem 1rem; display: flex; gap: .8rem; align-items: baseline; flex-wrap: wrap; }}\nsummary::marker {{ color: var(--ink-faint); }}\n.ev-tc {{ font-family: var(--f-mono); font-weight: 600; }}\n.ev-what {{ color: var(--ink-soft); font-size: .88rem; flex: 1 1 20rem; }}\n.ev-n {{ color: var(--ink-faint); font-size: .78rem; }}\n.ev-body {{ padding: 0 1rem 1rem; }}\n.none {{ color: var(--ink-faint); font-style: italic; font-size: .85rem; }}\na {{ color: var(--accent); }}\nfooter {{ margin-top: 3rem; padding-top: 1rem; border-top: 1px solid var(--rule); color: var(--ink-faint); font-size: .8rem; }}"
+    return f":root {{\n{tokens}\n{fams}\n}}\n* {{ box-sizing: border-box; }}\nbody {{\n    margin: 0; padding: 2.5rem 1.5rem 5rem;\n    background: var(--void); color: var(--ink);\n    font-family: var(--f-body); line-height: 1.5;\n}}\nmain {{ max-width: 78rem; margin: 0 auto; }}\nh1 {{ font-size: 1.6rem; margin: 0 0 .4rem; letter-spacing: -.01em; }}\nh2 {{ font-size: 1.1rem; margin: 2.5rem 0 .75rem; color: var(--ink-soft); }}\n.sub {{ color: var(--ink-faint); margin: 0 0 2rem; font-size: .9rem; }}\n.counts {{ display: flex; flex-wrap: wrap; gap: .5rem; margin: 0 0 2rem; padding: 0; list-style: none; }}\n.counts li {{\n    background: var(--surface); border: 1px solid var(--rule);\n    border-radius: 6px; padding: .35rem .7rem; font-size: .85rem;\n}}\n.counts b {{ font-family: var(--f-mono); font-weight: 600; }}\n.scroll {{ overflow-x: auto; border: 1px solid var(--rule); border-radius: 8px; background: var(--paper); }}\ntable {{ border-collapse: collapse; width: 100%; font-size: .85rem; }}\nth, td {{ text-align: left; padding: .55rem .7rem; border-bottom: 1px solid var(--rule); vertical-align: top; }}\nth {{ background: var(--sunk); color: var(--ink-soft); font-weight: 600; white-space: nowrap; }}\ntbody tr:last-child td {{ border-bottom: 0; }}\ntd.tc {{ font-family: var(--f-mono); white-space: nowrap; }}\n.pill {{\n    display: inline-block; padding: .1rem .5rem; border-radius: 999px;\n    font-size: .75rem; font-weight: 600; color: var(--void); white-space: nowrap;\n}}\n.v-pass {{ background: var(--v-pass); }}\n.v-fail {{ background: var(--v-fail); }}\n.v-model {{ background: var(--v-model); }}\n.v-skip {{ background: var(--v-skip); }}\n.findings {{ border: 1px solid var(--v-fail); border-radius: 8px; padding: 1rem 1.25rem; background: var(--paper); }}\n.findings ul {{ margin: .5rem 0 0; padding-left: 1.1rem; }}\n.findings li {{ margin: .3rem 0; font-size: .88rem; }}\n.ok {{ color: var(--v-pass); }}\nfigure {{ margin: 0 0 1.25rem; }}\nfigure img {{\n    max-width: 100%; height: auto; display: block;\n    border: 1px solid var(--rule-firm); border-radius: 6px; background: var(--sunk);\n}}\n{evidence_marks.CSS}\nfigcaption {{ color: var(--ink-faint); font-size: .8rem; margin-top: .4rem; font-family: var(--f-mono); }}\ndetails {{ border: 1px solid var(--rule); border-radius: 8px; background: var(--paper); margin: 0 0 .6rem; }}\nsummary {{ cursor: pointer; padding: .7rem 1rem; display: flex; gap: .8rem; align-items: baseline; flex-wrap: wrap; }}\nsummary::marker {{ color: var(--ink-faint); }}\n.ev-tc {{ font-family: var(--f-mono); font-weight: 600; }}\n.ev-what {{ color: var(--ink-soft); font-size: .88rem; flex: 1 1 20rem; }}\n.ev-n {{ color: var(--ink-faint); font-size: .78rem; }}\n.ev-body {{ padding: 0 1rem 1rem; }}\n.none {{ color: var(--ink-faint); font-style: italic; font-size: .85rem; }}\na {{ color: var(--accent); }}\nfooter {{ margin-top: 3rem; padding-top: 1rem; border-top: 1px solid var(--rule); color: var(--ink-faint); font-size: .8rem; }}"
 
 
 def verdict_pill(status: str) -> str:
@@ -72,7 +73,7 @@ def result_table(rows: list[dict[str, str]]) -> str:
     )
 
 
-def evidence_section(rows: list[dict[str, str]]) -> str:
+def evidence_section(story: Path, rows: list[dict[str, str]]) -> str:
     """One entry per case, embedding EVERY capture it has rather than a representative one."""
     out = []
     for r in rows:
@@ -87,9 +88,8 @@ def evidence_section(rows: list[dict[str, str]]) -> str:
                 name = Path(src).name
                 note = "" if src in own else f" &#183; filed under {html.escape(Path(src).parent.name)}"
                 if Path(name).suffix.lower() in IMAGE_SUFFIXES:
-                    media = (
-                        f'<img src="{html.escape(src)}" alt="{html.escape(tc)}: {html.escape(name)}" loading="lazy">'
-                    )
+                    marks = evidence_marks.read_marks((story / src).parent)[0].get(name, [])
+                    media = f'<div class="shot"><img src="{html.escape(src)}" alt="{html.escape(tc)}: {html.escape(name)}" loading="lazy">{evidence_marks.overlay(story / src, marks)}</div>'
                 else:
                     media = f'<a href="{html.escape(src)}">{html.escape(name)}</a>'
                 figs.append(
@@ -104,7 +104,8 @@ def evidence_section(rows: list[dict[str, str]]) -> str:
     return "".join(out)
 
 
-def render(story_name: str, rows: list[dict[str, str]], findings: list[str], counts: dict[str, int]) -> str:
+def render(story: Path, rows: list[dict[str, str]], findings: list[str], counts: dict[str, int]) -> str:
+    story_name = story.name
     tally = "".join((f"<li>{html.escape(k)} <b>{v}</b></li>" for k, v in sorted(counts.items())))
     with_ev = sum((1 for r in rows if r["Evidence Files"]))
     if findings:
@@ -112,7 +113,7 @@ def render(story_name: str, rows: list[dict[str, str]], findings: list[str], cou
         finding_block = f'<div class="findings"><strong>{len(findings)} finding(s)</strong><ul>{items}</ul></div>'
     else:
         finding_block = '<p class="ok">No findings: every verdict cites a capture that exists.</p>'
-    return f'<!doctype html>\n<html lang="en">\n<head>\n<meta charset="utf-8">\n<meta name="viewport" content="width=device-width, initial-scale=1">\n<title>Result pack: {html.escape(story_name)}</title>\n<style>\n{page_css()}\n</style>\n</head>\n<body>\n<main>\n<h1>Result pack: {html.escape(story_name)}</h1>\n<p class="sub">{len(rows)} cases · {with_ev} carry a capture on disk. Every figure below comes from\n<code>test-execution-log.md</code> and the evidence folder; nothing here was retyped.</p>\n<ul class="counts">{tally}</ul>\n\n<h2>Checks</h2>\n{finding_block}\n\n<h2>Results</h2>\n{result_table(rows)}\n\n<h2>Evidence</h2>\n{evidence_section(rows)}\n\n<footer>Generated by <code>result_pack.py</code>. This pack is self-contained: every path is\nrelative, so zipping the directory keeps each citation resolving. It was not published anywhere.</footer>\n</main>\n</body>\n</html>\n'
+    return f'<!doctype html>\n<html lang="en">\n<head>\n<meta charset="utf-8">\n<meta name="viewport" content="width=device-width, initial-scale=1">\n<title>Result pack: {html.escape(story_name)}</title>\n<style>\n{page_css()}\n</style>\n</head>\n<body>\n<main>\n<h1>Result pack: {html.escape(story_name)}</h1>\n<p class="sub">{len(rows)} cases · {with_ev} carry a capture on disk. Every figure below comes from\n<code>test-execution-log.md</code> and the evidence folder; nothing here was retyped.</p>\n<ul class="counts">{tally}</ul>\n\n<h2>Checks</h2>\n{finding_block}\n\n<h2>Results</h2>\n{result_table(rows)}\n\n<h2>Evidence</h2>\n{evidence_section(story, rows)}\n\n<footer>Generated by <code>result_pack.py</code>. This pack is self-contained: every path is\nrelative, so zipping the directory keeps each citation resolving. It was not published anywhere.</footer>\n</main>\n</body>\n</html>\n'
 
 
 def readme(story_name: str, rows: list[dict[str, str]], findings: list[str]) -> str:
@@ -128,7 +129,7 @@ def readme(story_name: str, rows: list[dict[str, str]], findings: list[str]) -> 
 def pack_files(story: Path, rows: list[dict[str, str]], findings: list[str], counts: dict[str, int]) -> dict[str, str]:
     """Every text file the pack contains, keyed by its path relative to the pack root."""
     name = story.name
-    return {PAGE_NAME: render(name, rows, findings, counts), "README.md": readme(name, rows, findings)}
+    return {PAGE_NAME: render(story, rows, findings, counts), "README.md": readme(name, rows, findings)}
 
 
 def captures(story: Path, rows: list[dict[str, str]]) -> list[tuple[Path, str]]:
@@ -241,6 +242,7 @@ def main() -> int:
     if not rows:
         print(f"error: no result row parsed from {log_path}", file=sys.stderr)
         return 2
+    findings = [*findings, *evidence_marks.story_findings(story, rows)]
     pack = Path(args.out) if args.out else story / PACK_DIRNAME
     files = pack_files(story, rows, findings, counts)
     shots = captures(story, rows)

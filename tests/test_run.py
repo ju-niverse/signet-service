@@ -226,6 +226,22 @@ class ToolTests(CheckCase):
         log.write_text(log.read_text(encoding="utf-8").replace("network.json", "gone.json"), encoding="utf-8")
         self.assertEqual(self.run_qah("tool", "execution-results", STORY)[0], 1)
 
+    def test_the_pack_boxes_the_result_on_a_screenshot(self) -> None:
+        story = self.root / STORY
+        shot = story / "evidence/TC-DEMO-001/page.png"
+        shot.parent.mkdir(parents=True)
+        shot.write_bytes(b"\x89PNG\r\n\x1a\n\0\0\0\rIHDR\0\0\0\x64\0\0\0\x64")
+        head = "| TC | ac_mapping | Status | Actual | Evidence |\n|---|---|---|---|---|\n"
+        row = "| TC-DEMO-001 | AC1 | PASS | saved | evidence/TC-DEMO-001/page.png |\n"
+        (story / "test-execution-log.md").write_text(head + row, encoding="utf-8")
+        self.assertEqual(self.run_qah("tool", "result-pack", STORY, "--write")[0], 1)  # nothing says where to look
+        mark = {"box": [10, 20, 30, 40], "shows": "correct", "note": "saved"}
+        shot.with_name("marks.json").write_text(json.dumps({"page.png": [mark]}), encoding="utf-8")
+        self.assertEqual(self.run_qah("tool", "result-pack", STORY, "--write")[0], 0)
+        page = (story / "pack/index.html").read_text(encoding="utf-8")
+        self.assertIn("Correct: saved", page)
+        self.assertFalse((story / "pack/evidence/TC-DEMO-001/marks.json").exists())
+
     def test_every_tool_starts(self) -> None:
         folder = ROOT / "src/qah/tools"
         tools = [p for p in folder.glob("*.py") if not p.name.startswith("_")]

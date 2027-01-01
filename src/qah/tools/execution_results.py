@@ -10,6 +10,7 @@ from pathlib import Path
 from _common import NOT_APPLICABLE, _split_md_row, parse_testcases, resolve_input, resolve_within, strip_md
 
 LOG_NAME = "test-execution-log.md"
+MARKS_NAME = "marks.json"
 CASES_NAME = "testcases.md"
 RETIRED_FLAGS = ("--write", "--check", "--out")
 RETIRED_HINT = 'error: {flag} is retired: test-result.csv was replaced by the sprint workbook in 2.11.0. Record results with:\n  qah tool workbook_build.py <workbook.xlsx> --sprint "<label>" --story <story-dir> --run <run-id> --write'
@@ -181,7 +182,9 @@ def captures_for(evidence_root: Path, tc: str) -> list[str]:
     case_dir = evidence_root / tc
     if not case_dir.is_dir():
         return []
-    return sorted((p.name for p in case_dir.iterdir() if p.is_file() and (not p.name.startswith("."))))
+    return sorted(
+        (p.name for p in case_dir.iterdir() if p.is_file() and (not p.name.startswith(".")) and (p.name != MARKS_NAME))
+    )
 
 
 def unquote(cell: str) -> str:

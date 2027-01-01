@@ -194,7 +194,7 @@ class DoctorTests(ServiceCase):
 
     def test_old_client_is_told_to_upgrade(self) -> None:
         self.signed_in()
-        self.fake.minimum = "0.10.0"
+        self.fake.minimum = "999.0.0"
         status, out = self.run_qah("doctor")
         self.assertEqual(status, 1)
         self.assertIn("pipx upgrade", out)
