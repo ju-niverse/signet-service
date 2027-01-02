@@ -235,6 +235,30 @@ class ReportTests(EpicCase):
         self.assertIn("1 blocking question", next(r for r in rows if "PROJ-2 " in r))
         self.assertIn("The ticket has no acceptance criteria", next(r for r in rows if "PROJ-3 " in r))
 
+    def test_a_question_the_user_deferred_is_not_asked_again(self) -> None:
+        accepted = "---\naccept_gaps:\n  - item: Q-1\n    rationale: later\n---\n"
+        self.drafted("proj-1", "proj-2", "proj-3")
+        self.write("proj-2", questions_md=QUESTIONS)
+        self.write("proj-2", **{"accepted-gaps_md": accepted})
+        status, out = self.run_qah("report", "PROJ-10")
+        self.assertEqual(status, 0, out)
+        row = next(line for line in out.splitlines() if "PROJ-2 " in line or "PROJ-2," in line)
+        self.assertNotIn("question", row)
+        page = self.page()
+        self.assertNotIn("one message per person", page)
+        self.assertIn("Deferred questions", page)
+        self.assertEqual(page.count("Which order can we use?"), 1)
+
+    def test_a_deferred_question_is_matched_by_its_words_when_no_item_is_named(self) -> None:
+        table = "---\naccept_gaps: []\n---\n| Question | Items |\n|---|---|\n| Which order can we use? | Q-2 |\n"
+        self.drafted("proj-1", "proj-2", "proj-3")
+        self.write("proj-2", questions_md=QUESTIONS)
+        self.write("proj-2", **{"accepted-gaps_md": table})
+        story = report.read_story(self.root, run.find(self.root, "PROJ-2"))
+        self.assertEqual(story.blocking, 1)
+        self.assertEqual([a.text for a in story.asked if a.deferred], ["Which order can we use?"] * 2)
+        self.assertNotIn("other open question", "; ".join(story.needs()))
+
     def test_a_remark_is_something_to_read(self) -> None:
         self.drafted("proj-1", "proj-2", "proj-3")
         self.epic("note", "PROJ-10", "PROJ-1", "AC 2 contradicts PROJ-2")

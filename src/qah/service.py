@@ -16,6 +16,7 @@ from urllib.parse import urlencode, urlsplit
 
 from qah import __version__, keychain
 from qah.errors import QahError, SignedOut, Unreachable, printable
+from qah.tools._common import LockTimeout, kb_lock
 
 TIMEOUT_SECONDS = 20.0
 EXPIRY_MARGIN_SECONDS = 30
@@ -149,6 +150,9 @@ class Session:
         except (KeyError, TypeError, ValueError) as error:
             raise Unreachable("the service sent an incomplete sign-in reply; try again") from error
 
+    def is_old(self) -> bool:
+        return self.expires_at - EXPIRY_MARGIN_SECONDS < time.time()
+
     def refreshed(self) -> Session:
         form = {"grant_type": "refresh_token", "refresh_token": self.refresh_token, "client_id": self.client_id}
         status, reply = send(self.address, "/oauth/token", form=form)
@@ -159,6 +163,21 @@ class Session:
         renewed = self.with_tokens(reply)
         renewed.save()
         return renewed
+
+
+def _renewed(old: Session) -> Session:
+    """The session to use instead of `old`. Of several commands at once, only the first renews it.
+
+    Each renewal replaces the refresh token, so two of them leave one command's token dead, and
+    whichever is saved last decides whether the user has to sign in again.
+    """
+    try:
+        with kb_lock(_config_path().parent, "session", purpose="renew the sign-in"):
+            saved = Session.load(old.address)
+            replaced = saved.access_token != old.access_token
+            return saved if replaced and not saved.is_old() else saved.refreshed()
+    except LockTimeout as error:
+        raise QahError("another qah command is still renewing the sign-in; try again") from error
 
 
 def _patiently(session: Session, path: str, body: object) -> tuple[int, Reply]:
@@ -176,11 +195,11 @@ def _patiently(session: Session, path: str, body: object) -> tuple[int, Reply]:
 def call(path: str, body: object = None) -> Reply:
     """A signed request to the current service, renewing the session when it has to."""
     session = Session.load(current_address())
-    if session.expires_at - EXPIRY_MARGIN_SECONDS < time.time():
-        session = session.refreshed()
+    if session.is_old():
+        session = _renewed(session)
     status, reply = _patiently(session, path, body)
     if status == UNAUTHORIZED:
-        session = session.refreshed()
+        session = _renewed(session)
         status, reply = _patiently(session, path, body)
     if not is_ok(status):
         raise QahError(explain(status, reply))

@@ -160,6 +160,34 @@ class SessionTests(ServiceCase):
         self.signed_in(access="access-old")
         self.assertEqual(self.run_qah("doctor")[0], 0)
 
+    def test_two_commands_at_once_renew_the_session_once(self) -> None:
+        """A renewal replaces the saved token, so a second one started with the old token loses the session."""
+        self.signed_in(access="access-old", expires_in=-1)
+        real = self.fake.token
+
+        def slow(form: dict[str, str]) -> tuple[int, dict[str, object]]:
+            time.sleep(0.2)
+            return real(form)
+
+        answers: list[object] = []
+
+        def ask() -> None:
+            answers.append(service.call("/v1/version").get("user"))
+
+        with mock.patch.object(self.fake, "token", slow):
+            threads = [threading.Thread(target=ask) for _ in range(3)]
+            for thread in threads:
+                thread.start()
+            for thread in threads:
+                thread.join()
+        self.assertEqual(answers, ["alice"] * 3)
+        self.assertEqual([r[1] for r in self.fake.requests].count("/oauth/token"), 1)
+
+    def test_a_revoked_token_is_renewed_even_if_it_has_not_expired(self) -> None:
+        self.signed_in(access="access-old")
+        self.assertEqual(service.call("/v1/version")["user"], "alice")
+        self.assertEqual([r[1] for r in self.fake.requests].count("/oauth/token"), 1)
+
     def test_revoked_user_is_told_to_sign_in_again(self) -> None:
         self.signed_in(access="access-old", refresh="access-old")
         status, out = self.run_qah("admin", "users")

@@ -123,7 +123,7 @@ def _message(asked: list[tuple[Story, Asked]]) -> str:
 def _questions(stories: list[Story]) -> str:
     people: dict[str, list[tuple[Story, Asked]]] = {}
     for story in stories:
-        for one in {one.text: one for one in sorted(story.asked, key=lambda a: a.blocking)}.values():
+        for one in {one.text: one for one in sorted(story.waiting, key=lambda a: a.blocking)}.values():
             people.setdefault(one.owner, []).append((story, one))
     if not people:
         return ""
@@ -136,6 +136,17 @@ def _questions(stories: list[Story]) -> str:
         '<h2>Questions, one message per person</h2><p class="quiet">Nothing has been sent. Click a message to select '
         f"all of it, then copy.</p>{''.join(parts)}"
     )
+
+
+def _deferrals(stories: list[Story]) -> str:
+    items = "".join(
+        f"<li><strong>{escape(s.key)}</strong> {escape(text)}</li>"
+        for s in stories
+        for text in dict.fromkeys(a.text for a in s.asked if a.deferred)
+    )
+    if not items:
+        return ""
+    return f'<h2>Deferred questions</h2><p class="quiet">You decided that these stay open for now.</p><ul>{items}</ul>'
 
 
 def _detail(story: Story) -> str:
@@ -166,5 +177,6 @@ def render(title: str, stories: list[Story], stages: list[str], made: str) -> st
         f"<title>{escape(title)}</title><style>{STYLE}</style></head><body><main><header><h1>{escape(title)}</h1>"
         f'<p class="quiet">Made {escape(made)} from the files in this project. It stays on this computer.</p></header>'
         f"{_totals(stories)}{_overview(stories, stages)}{_remarks(stories)}{_questions(stories)}"
+        f"{_deferrals(stories)}"
         f"<h2>Each story</h2>{''.join(map(_detail, stories))}</main></body></html>\n"
     )

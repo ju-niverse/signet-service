@@ -60,8 +60,7 @@ def tokens_between(path: Path, start_offset: int) -> tuple[int | None, dict[str,
     size = path.stat().st_size
     if size < start_offset:
         return (None, {"reason": "transcript shrank - rotated or replaced since the anchor"})
-    totals = dict.fromkeys(BILLED, 0)
-    messages = 0
+    replies: dict[str, dict[str, Any]] = {}
     duration_ms = 0
     with path.open("r", encoding="utf-8", errors="replace") as fh:
         fh.seek(start_offset)
@@ -76,13 +75,12 @@ def tokens_between(path: Path, start_offset: int) -> tuple[int | None, dict[str,
             usage = message.get("usage") if isinstance(message, dict) else None
             if not isinstance(usage, dict):
                 continue
-            messages += 1
-            for key in BILLED:
-                totals[key] += usage.get(key) or 0
-    if not messages:
+            replies[str(message.get("id") or f"unnamed-{len(replies)}")] = usage
+    if not replies:
         return (None, {"reason": "no usage records between the anchors"})
-    detail = dict(totals)
-    detail["messages"] = messages
+    totals = {key: sum((usage.get(key) or 0 for usage in replies.values())) for key in BILLED}
+    detail: dict[str, Any] = dict(totals)
+    detail["messages"] = len(replies)
     detail["transcript_duration_ms"] = duration_ms
     return (sum(totals.values()), detail)
 

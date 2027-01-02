@@ -5,7 +5,7 @@ from __future__ import annotations
 import datetime as dt
 import json
 import re
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from pathlib import Path
 
 from qah import epic_file, report_page, run
@@ -30,6 +30,8 @@ HOLDING_RE = re.compile(r"### Q[347]\b")
 UNKNOWN_RE = re.compile(r"answer:[ \t]*`?UNKNOWN", re.I)
 STALE_RE = re.compile(r"\*\*stale:\*\*[ \t]*true", re.I)
 BLOCKER_RE = re.compile(r"\*\*blocker:\*\*[ \t]*true", re.I)
+ACCEPT_RE = re.compile(r"^accept_gaps:[ \t]*\n((?:[ \t]+.*\n|- .*\n)*)", re.M)
+ACCEPTED_ITEM_RE = re.compile(r"\bitem:[ \t]*[\"']?(Q-[\w.-]+)")
 CASE_RE = re.compile(r"^## TC-", re.M)
 CLOSED = frozenset({"confirmed", "silent", "implemented", "settled", "skipped"})
 BLANK = "<NEEDS_DATA>"
@@ -41,6 +43,7 @@ class Asked:
     text: str
     owner: str
     blocking: bool
+    deferred: bool = False  # the user accepted that it stays open
 
 
 @dataclass(frozen=True)
@@ -61,7 +64,11 @@ class Story:
     @property
     def blocking(self) -> int:
         """Items that hold the story, however many of their questions are open."""
-        return len({a.item for a in self.asked if a.blocking})
+        return len({a.item for a in self.waiting if a.blocking})
+
+    @property
+    def waiting(self) -> tuple[Asked, ...]:
+        return tuple(a for a in self.asked if not a.deferred)
 
     @property
     def stage(self) -> int:
@@ -78,7 +85,7 @@ class Story:
         if self.held:
             return [f"Stopped: {self.held}"]
         drafts = [name for (name, _), state in zip(STAGES, self.stages, strict=True) if state == DRAFT]
-        rest = len({a.text for a in self.asked} - {a.text for a in self.asked if a.blocking})
+        rest = len({a.text for a in self.waiting} - {a.text for a in self.waiting if a.blocking})
         counted = (
             (len(self.notes), "remark", ""),
             (self.blocking, "blocking question", ""),
@@ -157,6 +164,28 @@ def _asked(text: str) -> tuple[Asked, ...]:
     return tuple(found)
 
 
+def _plain(text: str) -> str:
+    return " ".join(text.split()).lower()
+
+
+def _deferred(asked: tuple[Asked, ...], questions: str, accepted: str) -> tuple[Asked, ...]:
+    """Marks what the user accepted as open: a named item, or a question in the table of accepted gaps.
+
+    The same question is often asked under several items, and one decision covers them all.
+    """
+    items = {
+        i
+        for text in (questions, accepted)
+        for block in ACCEPT_RE.findall(text)
+        for i in ACCEPTED_ITEM_RE.findall(block)
+    }
+    words = {_plain(a.text) for a in asked if a.item.split(" ")[0] in items}
+    for line in accepted.splitlines():
+        if line.lstrip().startswith("|"):
+            words.add(_plain(line.strip().strip("|").split("|")[0]))
+    return tuple(replace(a, deferred=_plain(a.text) in words) for a in asked)
+
+
 def read_story(root: Path, current: run.Run, held: str | None = None, notes: tuple[str, ...] = ()) -> Story:
     folder = root / current.story if current.story else None
     found = run.statuses(folder) if folder and folder.is_dir() else {}
@@ -164,6 +193,7 @@ def read_story(root: Path, current: run.Run, held: str | None = None, notes: tup
     head = _text(where / "spec.md").partition("\n---")[0]
     cases = _text(where / "testcases.md").partition("\n---\n")[2]
     title = TITLE_RE.search(head)
+    questions = _text(where / "questions.md")
     return Story(
         key=current.name.upper(),
         title=title.group(1) if title else "",
@@ -172,7 +202,7 @@ def read_story(root: Path, current: run.Run, held: str | None = None, notes: tup
         files=tuple(sorted(found)),
         criteria=_claims(where),
         gaps=_gaps(_text(where / "gaps.md")),
-        asked=_asked(_text(where / "questions.md")),
+        asked=_deferred(_asked(questions), questions, _text(where / "accepted-gaps.md")),
         cases=len(CASE_RE.findall(cases)),
         blanks=cases.count(BLANK),
         held=held,
